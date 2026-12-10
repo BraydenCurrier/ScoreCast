@@ -1,5 +1,6 @@
 from rgbmatrix import RGBMatrix, RGBMatrixOptions
-from common.config import ROWS, COLS, CHAIN_LENGTH, PARALLEL, GPIO_SLOWDOWN, HARDWARE_MAPPING
+from common.board import board_panels
+from common.config import ROWS, COLS, PARALLEL, GPIO_SLOWDOWN, HARDWARE_MAPPING
 
 # Idle refresh on this panel is about 190Hz and falls to about 165Hz while
 # memory is busy. Capping below that floor keeps every refresh the same
@@ -10,7 +11,7 @@ def create_matrix():
     options = RGBMatrixOptions()
     options.rows = ROWS
     options.cols = COLS
-    options.chain_length = CHAIN_LENGTH
+    options.chain_length = board_panels()
     options.parallel = PARALLEL
     options.hardware_mapping = HARDWARE_MAPPING
     options.gpio_slowdown = GPIO_SLOWDOWN

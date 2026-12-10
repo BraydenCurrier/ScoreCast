@@ -2,7 +2,8 @@
 
 from html import escape
 
-from common.message import BOARD_HEIGHT, BOARD_WIDTH, message_token
+from common.board import board_width
+from common.message import BOARD_HEIGHT, message_token
 
 
 def _checked(value):
@@ -222,7 +223,7 @@ def render_message_page(styles, header, message, images, error=""):
           img.style.width = "100%";
           return;
         }}
-        img.style.width = (img.naturalWidth / {BOARD_WIDTH} * 100) + "%";
+        img.style.width = (img.naturalWidth / {board_width()} * 100) + "%";
         img.style.animation = "message-marquee " + ((img.naturalWidth / 2) / speed) + "s linear infinite";
       }}
 

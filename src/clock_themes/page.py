@@ -146,7 +146,10 @@ def render_clock_themes_page(styles, header, settings, league, active_id):
     else:
         intro = f"{len(cards)} themes"
 
+    from common.board import board_width
+
     preview_id = escape(active["id"], quote=True)
+    preview_width = board_width(settings)
     empty_hidden = "" if not cards else " hidden"
 
     return f"""
@@ -165,7 +168,7 @@ def render_clock_themes_page(styles, header, settings, league, active_id):
                 id="theme-preview"
                 class="theme-preview"
                 alt=""
-                width="384"
+                width="{preview_width}"
                 height="32"
                 data-src="/clock-themes/preview.png?id={preview_id}"
                 src="/clock-themes/preview.png?id={preview_id}&amp;phase=0"

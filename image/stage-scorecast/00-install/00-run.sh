@@ -67,6 +67,9 @@ raspi-config nonint do_wifi_country US
 # Clear the Wi-Fi soft block.
 rfkill unblock wifi
 
+# Raspberry Pi OS often soft-blocks the built-in Bluetooth radio.
+rfkill unblock bluetooth || true
+
 # Ensure NetworkManager does not retain a disabled state.
 STATE_FILE="/var/lib/NetworkManager/NetworkManager.state"
 

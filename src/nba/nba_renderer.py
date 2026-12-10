@@ -1,4 +1,6 @@
+from common.animations.score import paint_score
 from common.broadcast import draw_broadcast_logo, game_logo_url
+from common.game_ids import game_id
 from common.fonts import (
     get_3x5_width,
     gfx_5x7_width,
@@ -11,6 +13,7 @@ from common.fonts import (
     print_gfx_5x7,
 )
 from common.logo_store import draw_logo, get_selected_logo_variant
+from nba.colors import team_color
 
 WHITE = (255, 255, 255)
 YELLOW = (255, 235, 0)
@@ -105,16 +108,32 @@ def _draw_abbrs(draw, game, offset_x):
     )
 
 
-def _draw_scores(draw, game, offset_x):
-    away = str(game.away_score)
-    home = str(game.home_score)
-    print_gfx_5x7(draw, away, 2 + offset_x, SCORE_Y, YELLOW)
-    print_gfx_5x7(
-        draw,
-        home,
-        CARD_WIDTH - 2 - gfx_5x7_width(home) + offset_x,
-        SCORE_Y,
-        YELLOW,
+def _draw_scores(image, draw, game, offset_x, settings):
+    paint_score(
+        image, draw,
+        game_id=game_id(game),
+        part="away",
+        score=game.away_score,
+        x=2 + offset_x,
+        y=SCORE_Y,
+        color=YELLOW,
+        align="left",
+        font="5x7",
+        team_color=team_color(game.away),
+        settings=settings,
+    )
+    paint_score(
+        image, draw,
+        game_id=game_id(game),
+        part="home",
+        score=game.home_score,
+        x=CARD_WIDTH - 2 + offset_x,
+        y=SCORE_Y,
+        color=YELLOW,
+        align="right",
+        font="5x7",
+        team_color=team_color(game.home),
+        settings=settings,
     )
 
 
@@ -211,7 +230,7 @@ def render_basketball_game_onto(image, draw, game, offset_x, settings):
         _draw_pregame(image, draw, game, offset_x, settings)
         return
 
-    _draw_scores(draw, game, offset_x)
+    _draw_scores(image, draw, game, offset_x, settings)
 
     if is_final(game):
         print_4x5_centered(

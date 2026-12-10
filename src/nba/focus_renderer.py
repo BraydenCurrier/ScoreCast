@@ -4,12 +4,7 @@ from PIL import Image, ImageDraw
 
 from common.broadcast import draw_broadcast_logo, game_logo_url
 from common.countdown import kickoff_countdown
-from common.football_focus import (
-    SCORE_SLIDE,
-    _draw_score_glyphs,
-    _draw_score_slide,
-    _score_slide_state,
-)
+from common.animations.score import paint_score
 from common.fonts import (
     get_4x5_width,
     gfx_5x7_width,
@@ -19,7 +14,6 @@ from common.fonts import (
     print_gfx_5x7,
     print_gfx_5x7_centered,
 )
-from common.settings import get_developer_settings
 from nba.colors import team_color as _nba_team_color
 from nba.nba_renderer import draw_team_logo as _nba_draw_team_logo
 from nba.nba_renderer import final_label, is_final, is_halftime, is_scheduled, quarter_label
@@ -69,6 +63,10 @@ TIMEOUT_PIP_H = 4
 TIMEOUT_PIP_GAP = 2
 TIMEOUT_MAX = 7
 STATUS_Y = 24
+MINI_PIP_W = 3
+MINI_PIP_H = 3
+MINI_PIP_GAP = 1
+MINI_TIMEOUT_Y = 25
 BALL_SIZE = 9
 
 
@@ -210,6 +208,24 @@ def _fit_gfx(text, max_width):
     return text
 
 
+def _fit_4x5(text, max_width):
+    """Fit a play line in the small font, keeping the result after the name."""
+    text = str(text or "").upper().strip()
+    if not text or get_4x5_width(text) <= max_width:
+        return text
+    name, split, detail = text.partition(" ")
+    if split:
+        while name and get_4x5_width(f"{name} {detail}") > max_width:
+            name = name[:-1]
+        fitted = f"{name} {detail}".strip() if name else detail
+        if get_4x5_width(fitted) <= max_width:
+            return fitted
+        text = fitted
+    while text and get_4x5_width(text) > max_width:
+        text = text[:-1].rstrip()
+    return text
+
+
 def _draw_side_chrome(draw, team, is_home):
     color = team_color(team)
     fill = _mix(BLACK, color, 0.14)
@@ -263,6 +279,25 @@ def _draw_timeouts(draw, x, y, remaining, slots=TIMEOUT_MAX):
     for index in range(slots):
         bx = x + index * step
         box = [bx, y, bx + TIMEOUT_PIP_W - 1, y + TIMEOUT_PIP_H - 1]
+        if index < remaining:
+            draw.rectangle(box, fill=WHITE)
+        else:
+            draw.rectangle(box, outline=(78, 78, 84))
+
+
+def _mini_timeout_width(slots):
+    return slots * MINI_PIP_W + (slots - 1) * MINI_PIP_GAP
+
+
+def _draw_mini_timeouts(draw, text_x, *, align_right, remaining, slots):
+    """Timeout marks under the score. The short column cannot hold BONUS too."""
+    width = _mini_timeout_width(slots)
+    x = text_x - width + 1 if align_right else text_x
+    remaining = max(0, min(slots, _safe_int(remaining, 0)))
+    step = MINI_PIP_W + MINI_PIP_GAP
+    for index in range(slots):
+        bx = x + index * step
+        box = [bx, MINI_TIMEOUT_Y, bx + MINI_PIP_W - 1, MINI_TIMEOUT_Y + MINI_PIP_H - 1]
         if index < remaining:
             draw.rectangle(box, fill=WHITE)
         else:
@@ -353,13 +388,16 @@ def _draw_team_column(
         else f"{_safe_int(game.away_wins)}-{_safe_int(game.away_losses)}"
     )
     record_width = get_4x5_width(record)
+    abbr_width = gfx_5x7_width(team)
     if is_home:
         record_x = logo_x - 4 - record_width
+        record_fits = record_x >= text_x + abbr_width + 2
     else:
         record_x = logo_x + LOGO_SIZE + 4
-    print_4x5(draw, record, record_x, 4, DIM_WHITE)
+        record_fits = record_x + record_width <= text_x - abbr_width - 2
+    if record_fits:
+        print_4x5(draw, record, record_x, 4, DIM_WHITE)
 
-    abbr_width = gfx_5x7_width(team)
     abbr_x = text_x - abbr_width if align_right else text_x
     print_gfx_5x7(draw, team, abbr_x, 2, color)
     draw.line(
@@ -369,47 +407,29 @@ def _draw_team_column(
 
     if show_possession:
         if align_right:
-            _draw_basketball(draw, abbr_x - 2 - BALL_SIZE, 1)
+            ball_x = abbr_x - 2 - BALL_SIZE
+            if ball_x >= logo_x + LOGO_SIZE + 1:
+                _draw_basketball(draw, ball_x, 1)
         else:
-            _draw_basketball(draw, abbr_x + abbr_width + 2, 1)
+            ball_x = abbr_x + abbr_width + 2
+            if ball_x + BALL_SIZE <= logo_x - 1:
+                _draw_basketball(draw, ball_x, 1)
 
     if score is not None:
-        align = "right" if align_right else "left"
-        if get_developer_settings(settings).get("score_slide", SCORE_SLIDE):
-            old_score, new_score, progress = _score_slide_state(
-                game_id,
-                is_home,
-                score,
-            )
-            if new_score is None or progress >= 1:
-                _draw_score_glyphs(
-                    draw,
-                    old_score,
-                    text_x,
-                    SCORE_Y,
-                    score_color,
-                    align,
-                )
-            else:
-                _draw_score_slide(
-                    image,
-                    old=old_score,
-                    new=new_score,
-                    progress=progress,
-                    text_x=text_x,
-                    y=SCORE_Y,
-                    color=score_color,
-                    align=align,
-                )
-        else:
-            _draw_score_glyphs(
-                draw,
-                score,
-                text_x,
-                SCORE_Y,
-                score_color,
-                align,
-            )
+        paint_score(
+            image,
+            draw,
+            game_id=game_id,
+            part="home" if is_home else "away",
+            score=score,
+            x=text_x,
+            y=SCORE_Y,
+            color=score_color,
+            align="right" if align_right else "left",
+            font="7x11",
+            team_color=color,
+            settings=settings,
+        )
 
     if lineup:
         score_width = gfx_7x11_width(str(score)) if score is not None else 0
@@ -429,14 +449,36 @@ def _draw_team_column(
         )
 
     if show_status:
-        _draw_status_row(
-            draw,
-            text_x,
-            align_right=align_right,
-            timeouts=timeouts,
-            in_bonus=in_bonus,
-            slots=_timeout_slots(game),
-        )
+        slots = _timeout_slots(game)
+        label_w = get_4x5_width("BONUS")
+        row_w = label_w if timeouts is None else label_w + 4 + _timeout_width(slots)
+        if align_right:
+            status_fits = text_x - row_w >= logo_x + LOGO_SIZE + 1
+        else:
+            status_fits = text_x + row_w <= logo_x - 1
+        if status_fits:
+            _draw_status_row(
+                draw,
+                text_x,
+                align_right=align_right,
+                timeouts=timeouts,
+                in_bonus=in_bonus,
+                slots=slots,
+            )
+        elif timeouts is not None and FOCUS_WIDTH < 384:
+            width = _mini_timeout_width(slots)
+            if align_right:
+                clears_logo = text_x - width + 1 >= logo_x + LOGO_SIZE
+            else:
+                clears_logo = text_x + width <= logo_x
+            if clears_logo:
+                _draw_mini_timeouts(
+                    draw,
+                    text_x,
+                    align_right=align_right,
+                    remaining=timeouts,
+                    slots=slots,
+                )
 
 
 def _period_text(game):
@@ -629,16 +671,25 @@ def _draw_live_or_final(image, draw, game, settings):
             getattr(game, "last_play_type", ""),
             getattr(game, "last_play_athlete", ""),
         )
-        label = _fit_gfx(label, CENTER_LIMIT)
-        if label:
-            play_color = YELLOW if _safe_int(getattr(game, "last_play_points", 0)) > 0 else WHITE
-            print_gfx_5x7_centered(draw, label, cx, 10, play_color)
+        play_color = YELLOW if _safe_int(getattr(game, "last_play_points", 0)) > 0 else WHITE
+        if FOCUS_WIDTH < 384:
+            span = RIGHT_PANEL_LEFT - LEFT_PANEL_RIGHT - 3
+            label = _fit_4x5(label, span)
+            if label:
+                print_4x5_centered(draw, label, cx, 10, play_color)
+        else:
+            label = _fit_gfx(label, CENTER_LIMIT)
+            if label:
+                print_gfx_5x7_centered(draw, label, cx, 10, play_color)
 
-    if live:
+    if live and FOCUS_WIDTH >= 384:
         _draw_play_player(draw, game)
 
 
 def render_nba_focus(game, settings):
+    from common.board import install_focus, restore_focus
+
+    install_focus(globals(), left=127, right=256, center_limit=118, settings=settings)
     league = (
         "cbb"
         if game.__class__.__name__ == "CollegeBasketballGame"
@@ -655,6 +706,7 @@ def render_nba_focus(game, settings):
         return image
     finally:
         _focus_league.reset(token)
+        restore_focus(globals(), left=127, right=256, center_limit=118)
 
 
 def render_cbb_focus(game, settings):

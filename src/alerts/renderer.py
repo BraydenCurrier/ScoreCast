@@ -3,17 +3,14 @@ import time
 from PIL import Image, ImageDraw
 from common.logo_store import draw_logo
 
-from common.config import PANEL_WIDTH, PANEL_HEIGHT
+from common.board import BOARD_HEIGHT, board_width
 from common.fonts import print_gfx_5x7, gfx_5x7_width
 from alerts.models import CHANT_BLANK_SECONDS, CHANT_WORD_SECONDS
 
-DISPLAY_WIDTH = PANEL_WIDTH
-DISPLAY_HEIGHT = PANEL_HEIGHT
+DISPLAY_HEIGHT = BOARD_HEIGHT
 ALERT_BACKGROUND = (0, 0, 0)
 ALERT_META = (180, 184, 192)
 LOGO_SIZE = 30
-TEXT_LEFT = 38
-TEXT_RIGHT = DISPLAY_WIDTH - 38
 
 TYPE_BADGES = {
     "TOUCHDOWN": "TD",
@@ -173,9 +170,12 @@ def _body_text(alert):
 
 
 def _render_alert_card(alert):
+    display_width = board_width()
+    text_left = 38
+    text_right = display_width - 38
     image = Image.new(
         "RGB",
-        (DISPLAY_WIDTH, DISPLAY_HEIGHT),
+        (display_width, DISPLAY_HEIGHT),
         ALERT_BACKGROUND,
     )
     draw = ImageDraw.Draw(image)
@@ -201,11 +201,11 @@ def _render_alert_card(alert):
             image,
             alert.league,
             opponent,
-            DISPLAY_WIDTH - LOGO_SIZE - 5,
+            display_width - LOGO_SIZE - 5,
             logo_y,
         )
 
-    text_width = max(1, TEXT_RIGHT - TEXT_LEFT)
+    text_width = max(1, text_right - text_left)
     title = _fit_5x7(_title_text(alert), text_width)
     badge = str(_badge_text(alert) or "").upper()
     badge_width = gfx_5x7_width(badge) if badge else 0
@@ -216,19 +216,19 @@ def _render_alert_card(alert):
             max(12, text_width - badge_width - 8),
         )
 
-    print_gfx_5x7(draw, title, TEXT_LEFT, 2, alert.accent)
+    print_gfx_5x7(draw, title, text_left, 2, alert.accent)
 
     if badge:
         print_gfx_5x7(
             draw,
             badge,
-            TEXT_RIGHT - badge_width,
+            text_right - badge_width,
             2,
             (255, 255, 255),
         )
 
     body = _fit_5x7(_body_text(alert), text_width, ellipsis=True)
-    print_gfx_5x7(draw, body, TEXT_LEFT, 12, (255, 255, 255))
+    print_gfx_5x7(draw, body, text_left, 12, (255, 255, 255))
 
     away = str(getattr(alert, "away", "") or "").upper()
     home = str(getattr(alert, "home", "") or "").upper()
@@ -245,13 +245,13 @@ def _render_alert_card(alert):
     period = _fit_5x7(period, text_width // 2)
 
     if score:
-        print_gfx_5x7(draw, score, TEXT_LEFT, 23, ALERT_META)
+        print_gfx_5x7(draw, score, text_left, 23, ALERT_META)
 
     if period:
         print_gfx_5x7(
             draw,
             period,
-            TEXT_RIGHT - gfx_5x7_width(period),
+            text_right - gfx_5x7_width(period),
             23,
             ALERT_META,
         )
@@ -260,9 +260,10 @@ def _render_alert_card(alert):
 
 
 def _create_chant_frame(alert):
+    display_width = board_width()
     image = Image.new(
         "RGB",
-        (DISPLAY_WIDTH, DISPLAY_HEIGHT),
+        (display_width, DISPLAY_HEIGHT),
         ALERT_BACKGROUND,
     )
     draw = ImageDraw.Draw(image)
@@ -278,7 +279,7 @@ def _create_chant_frame(alert):
         image,
         alert.league,
         alert.team,
-        DISPLAY_WIDTH - LOGO_SIZE - 5,
+        display_width - LOGO_SIZE - 5,
         logo_y,
     )
 
@@ -291,7 +292,7 @@ def _render_chant_frame(alert, chant_index):
     chant_text = str(words[chant_index]).upper()
 
     text_left = LOGO_SIZE + 12
-    text_right = DISPLAY_WIDTH - LOGO_SIZE - 12
+    text_right = image.width - LOGO_SIZE - 12
     available_width = max(1, text_right - text_left)
     text_width = max(1, gfx_5x7_width(chant_text))
     source = Image.new("RGB", (text_width, 7), ALERT_BACKGROUND)

@@ -183,6 +183,20 @@ DEFAULT_SETTINGS = {
     "developer": {
         "test_games": False,
         "score_slide": True,
+        # 6 is the full chain. 3 is the short board.
+        "panels": 6,
+    },
+
+    # Balanced is the default so an older settings file keeps smooth
+    # motion without a reset. Off and Broadcast are chosen in the app.
+    "animations": {
+        "preset": "balanced",
+        "transitions": True,
+        "scores": True,
+        "alerts": True,
+        "startup": True,
+        "speed": "normal",
+        "reduced_motion": False,
     },
 
     "developer_unlocked": False,
@@ -439,7 +453,9 @@ def update_settings(
 
 def get_developer_settings(
     settings: dict[str, Any] | None = None,
-) -> dict[str, bool]:
+) -> dict[str, Any]:
+    from common.board import normalize_panels
+
     source = DEFAULT_SETTINGS["developer"]
     current = settings if settings is not None else load_settings()
     override = current.get("developer")
@@ -453,5 +469,8 @@ def get_developer_settings(
         ),
         "score_slide": bool(
             override.get("score_slide", source["score_slide"])
+        ),
+        "panels": normalize_panels(
+            override.get("panels", source["panels"])
         ),
     }

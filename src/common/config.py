@@ -1,3 +1,4 @@
+# Full six-panel chain. The live chain length comes from common.board.
 PANEL_WIDTH = 384
 PANEL_HEIGHT = 32
 

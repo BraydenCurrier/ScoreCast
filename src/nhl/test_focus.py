@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 from nhl.api import (
     _apply_live_advantage,
@@ -552,6 +553,35 @@ class NhlFocusRenderTests(unittest.TestCase):
         self.assertNotEqual(image.tobytes(), goal.tobytes())
         self.assertIn((255, 255, 255), middle)
         self.assertNotIn(YELLOW, middle)
+
+    def test_mini_hides_on_ice_and_the_last_play(self):
+        lineup = ("61", "9", "49", "27", "79")
+        played = _live(
+            event_id="mini-play",
+            away_lineup=lineup,
+            home_lineup=lineup,
+            last_play_name="MacKinnon",
+            last_play_label="SHOT",
+            last_play_goal=False,
+        )
+        plain = _live(event_id="mini-play")
+        with patch("common.board.board_width", return_value=192):
+            shown = render_nhl_focus(played, {})
+            bare = render_nhl_focus(plain, {})
+        self.assertEqual(shown.tobytes(), bare.tobytes())
+        center = [
+            shown.getpixel((x, y))
+            for y in range(12, 19)
+            for x in range(64, 128)
+        ]
+        self.assertTrue(all(pixel == (0, 0, 0) for pixel in center))
+        full = render_nhl_focus(played, {})
+        middle = [
+            full.getpixel((x, y))
+            for y in range(12, 19)
+            for x in range(150, 234)
+        ]
+        self.assertIn(WHITE, middle)
 
     def test_on_ice_numbers_sit_beside_the_score(self):
         image = render_nhl_focus(

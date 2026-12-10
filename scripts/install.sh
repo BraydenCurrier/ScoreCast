@@ -78,6 +78,12 @@ APT_PACKAGES=(
     avahi-daemon
     avahi-utils
     network-manager
+    # Experimental iPhone notification test. The feature stays off until
+    # a root developer enables it. These packages let that test use the
+    # Pi's built-in Bluetooth through BlueZ.
+    bluez
+    python3-dbus
+    python3-gi
 )
 log() {
     printf '\n[GameLine installer] %s\n' "$*"
@@ -117,6 +123,57 @@ install_os_packages() {
 
     log "Installing operating-system dependencies."
     DEBIAN_FRONTEND=noninteractive apt-get install -y "${APT_PACKAGES[@]}"
+
+    # Raspberry Pi OS often leaves the built-in radio soft-blocked.
+    # BlueZ then reports the adapter as present but powered off.
+    if command -v rfkill >/dev/null 2>&1; then
+        rfkill unblock bluetooth || true
+    fi
+    configure_bluetooth
+}
+
+configure_bluetooth() {
+    # The iPhone's Bluetooth list finds this board through normal discovery.
+    # Just Works repairing lets a dropped pairing complete instead of failing.
+    local conf="/etc/bluetooth/main.conf"
+    if [[ ! -f "${conf}" ]]; then
+        return 0
+    fi
+    python3 - "${conf}" <<'PY'
+import sys
+from pathlib import Path
+path = Path(sys.argv[1])
+wanted = {
+        "ControllerMode": "dual",
+        "FastConnectable": "true",
+    "JustWorksRepairing": "always",
+    "Privacy": "off",
+}
+lines = []
+seen = set()
+for line in path.read_text(encoding="utf-8").splitlines():
+    stripped = line.strip()
+    key = stripped[1:].strip() if stripped.startswith("#") else stripped
+    replaced = False
+    for name, value in wanted.items():
+        if key.startswith(name + " ") or key.startswith(name + "="):
+            lines.append(f"{name} = {value}")
+            seen.add(name)
+            replaced = True
+            break
+    if not replaced:
+        lines.append(line)
+if seen != set(wanted):
+    lines.append("")
+    for name, value in wanted.items():
+        if name not in seen:
+            lines.append(f"{name} = {value}")
+path.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
+PY
+    if systemctl list-unit-files bluetooth.service >/dev/null 2>&1; then
+        systemctl enable bluetooth.service >/dev/null 2>&1 || true
+        systemctl restart bluetooth.service || true
+    fi
 }
 
 get_boot_config_path() {

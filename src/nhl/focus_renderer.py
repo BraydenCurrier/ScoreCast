@@ -4,12 +4,7 @@ from PIL import Image, ImageDraw
 
 from common.broadcast import draw_broadcast_logo, game_logo_url
 from common.countdown import kickoff_countdown
-from common.football_focus import (
-    SCORE_SLIDE,
-    _draw_score_glyphs,
-    _draw_score_slide,
-    _score_slide_state,
-)
+from common.animations.score import paint_score
 from common.fonts import (
     get_4x5_width,
     gfx_5x7_width,
@@ -19,7 +14,6 @@ from common.fonts import (
     print_gfx_5x7,
     print_gfx_5x7_centered,
 )
-from common.settings import get_developer_settings
 from nhl.colors import team_color
 from nhl.nhl_renderer import (
     draw_team_logo,
@@ -352,13 +346,16 @@ def _draw_team_column(
         ot_losses = _safe_int(getattr(game, "away_ot_losses", 0))
     record = f"{wins}-{losses}-{ot_losses}"
     record_width = get_4x5_width(record)
+    abbr_width = gfx_5x7_width(team)
     if is_home:
         record_x = logo_x - 4 - record_width
+        record_drawn = record_x >= text_x + abbr_width + 2
     else:
         record_x = logo_x + LOGO_SIZE + 4
-    print_4x5(draw, record, record_x, 4, DIM_WHITE)
+        record_drawn = record_x + record_width <= text_x - abbr_width - 2
+    if record_drawn:
+        print_4x5(draw, record, record_x, 4, DIM_WHITE)
 
-    abbr_width = gfx_5x7_width(team)
     abbr_x = text_x - abbr_width if align_right else text_x
     print_gfx_5x7(draw, team, abbr_x, 2, color)
     draw.line(
@@ -368,57 +365,43 @@ def _draw_team_column(
 
     pp_x = pp_width = None
     if on_pp:
-        pp_x, pp_width = _draw_pp_by_abbr(draw, abbr_x, abbr_width, align_right)
+        pp_width_try = get_4x5_width("PP")
+        if align_right:
+            pp_clear = abbr_x - 2 - pp_width_try >= logo_x + LOGO_SIZE + 1
+        else:
+            pp_clear = abbr_x + abbr_width + 2 + pp_width_try <= logo_x - 1
+        if pp_clear:
+            pp_x, pp_width = _draw_pp_by_abbr(draw, abbr_x, abbr_width, align_right)
 
     if show_puck:
         if align_right:
             anchor = abbr_x if pp_x is None else pp_x
             puck_x = anchor - 2 - PUCK_W
-            blocked = puck_x < record_x + record_width + 2
+            limit = record_x + record_width + 2 if record_drawn else logo_x + LOGO_SIZE + 1
+            blocked = puck_x < limit
         else:
             anchor = abbr_x + abbr_width if pp_x is None else pp_x + pp_width
             puck_x = anchor + 2
-            blocked = puck_x + PUCK_W > record_x - 2
+            limit = record_x - 2 if record_drawn else logo_x - 1
+            blocked = puck_x + PUCK_W > limit
         if not blocked and puck_x >= RAIL_WIDTH:
             _draw_puck(draw, puck_x, 3)
 
     if score is not None:
-        align = "right" if align_right else "left"
-        if get_developer_settings(settings).get("score_slide", SCORE_SLIDE):
-            old_score, new_score, progress = _score_slide_state(
-                game_id,
-                is_home,
-                score,
-            )
-            if new_score is None or progress >= 1:
-                _draw_score_glyphs(
-                    draw,
-                    old_score,
-                    text_x,
-                    SCORE_Y,
-                    score_color,
-                    align,
-                )
-            else:
-                _draw_score_slide(
-                    image,
-                    old=old_score,
-                    new=new_score,
-                    progress=progress,
-                    text_x=text_x,
-                    y=SCORE_Y,
-                    color=score_color,
-                    align=align,
-                )
-        else:
-            _draw_score_glyphs(
-                draw,
-                score,
-                text_x,
-                SCORE_Y,
-                score_color,
-                align,
-            )
+        paint_score(
+            image,
+            draw,
+            game_id=game_id,
+            part="home" if is_home else "away",
+            score=score,
+            x=text_x,
+            y=SCORE_Y,
+            color=score_color,
+            align="right" if align_right else "left",
+            font="7x11",
+            team_color=color,
+            settings=settings,
+        )
 
     gap_left = gap_right = 0
     if score is not None:
@@ -539,8 +522,15 @@ def _draw_goal_celebration(draw, name, elapsed):
     """Scorer on top, then the puck rides the ice into the net and the lamp lights."""
     left = LEFT_PANEL_RIGHT + 2
     right = RIGHT_PANEL_LEFT - 2
-    post_l = 190
-    post_r = 242
+    if FOCUS_WIDTH >= 384:
+        post_l = 190
+        post_r = 242
+    else:
+        span = max(1, right - left + 1)
+        post_l = left + int(round(62 * span / 126))
+        post_r = left + int(round(114 * span / 126))
+        if post_r - post_l < 18:
+            post_r = min(right - 1, post_l + 18)
     cross_y = 15
     base_y = 28
     cx = (post_l + post_r) // 2
@@ -622,7 +612,7 @@ def _draw_center(draw, game, now=None):
         print_gfx_5x7_centered(draw, "EMPTY NET", cx, 12, WHITE)
         return
 
-    play = _center_play(game)
+    play = "" if FOCUS_WIDTH < 384 else _center_play(game)
     if play:
         color = YELLOW if getattr(game, "last_play_goal", False) else WHITE
         print_gfx_5x7_centered(draw, play, cx, 12, color)
@@ -688,7 +678,7 @@ def _draw_live_or_final(image, draw, game, settings, now=None):
         on_pp=show_pp and power_play == str(game.away).upper(),
         goalie=getattr(game, "away_goalie", ""),
         save_pct=getattr(game, "away_save_pct", ""),
-        lineup=getattr(game, "away_lineup", ()) if playing else (),
+        lineup=getattr(game, "away_lineup", ()) if playing and FOCUS_WIDTH >= 384 else (),
         shots=_team_shots(game, False),
         game_id=game_id,
     )
@@ -705,7 +695,7 @@ def _draw_live_or_final(image, draw, game, settings, now=None):
         on_pp=show_pp and power_play == str(game.home).upper(),
         goalie=getattr(game, "home_goalie", ""),
         save_pct=getattr(game, "home_save_pct", ""),
-        lineup=getattr(game, "home_lineup", ()) if playing else (),
+        lineup=getattr(game, "home_lineup", ()) if playing and FOCUS_WIDTH >= 384 else (),
         shots=_team_shots(game, True),
         game_id=game_id,
     )
@@ -713,10 +703,16 @@ def _draw_live_or_final(image, draw, game, settings, now=None):
 
 
 def render_nhl_focus(game, settings, now=None):
-    image = Image.new("RGB", (FOCUS_WIDTH, FOCUS_HEIGHT), BLACK)
-    draw = ImageDraw.Draw(image)
-    if is_scheduled(game):
-        _draw_scheduled(image, draw, game, settings)
-    else:
-        _draw_live_or_final(image, draw, game, settings, now)
-    return image
+    from common.board import install_focus, restore_focus
+
+    install_focus(globals(), left=127, right=256, center_limit=118, settings=settings)
+    try:
+        image = Image.new("RGB", (FOCUS_WIDTH, FOCUS_HEIGHT), BLACK)
+        draw = ImageDraw.Draw(image)
+        if is_scheduled(game):
+            _draw_scheduled(image, draw, game, settings)
+        else:
+            _draw_live_or_final(image, draw, game, settings, now)
+        return image
+    finally:
+        restore_focus(globals(), left=127, right=256, center_limit=118)

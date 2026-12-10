@@ -20,7 +20,14 @@ from common.fonts import (
     print_gfx_7x11,
     gfx_7x11_width,
 )
-from common.settings import get_developer_settings
+from common.animations.easing import ease_out_cubic as _slide_ease
+from common.animations.score import (
+    SCORE_SLIDE_SECONDS,
+    draw_score_slide as _draw_score_slide,
+    paint_score,
+    score_slide_state as _score_slide_state,
+    slides as _score_slides,
+)
 
 
 BALL_BROWN = (139, 69, 19)
@@ -78,7 +85,6 @@ FOUL_ORANGE = (255, 130, 40)
 SCORE_Y = 14
 SCORE_H = 11
 SCORE_SLIDE = True
-SCORE_SLIDE_SECONDS = 0.5
 TIMEOUT_Y = 29
 CLOCK_Y = 1
 DOWN_Y = 9
@@ -272,125 +278,12 @@ def _team_text_anchor(is_home, inner_pad=2):
     return logo_x, text_x, "right"
 
 
-_score_slides = {}
-_SCORE_SLIDE_GAP = 0.12
-
-
-def _slide_ease(progress):
-    progress = max(0.0, min(1.0, progress))
-    return 1.0 - (1.0 - progress) ** 3
-
-
-def _score_slide_state(game_id, is_home, score):
-    key = (str(game_id or ""), "home" if is_home else "away")
-    now = time.monotonic()
-    try:
-        score = int(score)
-    except (TypeError, ValueError):
-        score = 0
-
-    state = _score_slides.get(key)
-    if state is None:
-        _score_slides[key] = {
-            "shown": score,
-            "target": score,
-            "from": score,
-            "to": score,
-            "start": now,
-            "playing": False,
-            "primed": False,
-            "last_seen": now,
-        }
-        return score, None, 1.0
-
-    gap = now - state["last_seen"]
-    state["last_seen"] = now
-
-    if not state["primed"]:
-        state["shown"] = score
-        state["target"] = score
-        state["from"] = score
-        state["to"] = score
-        state["playing"] = False
-        state["primed"] = True
-        return score, None, 1.0
-
-    if score != state["target"]:
-        state["target"] = score
-
-    became_visible = gap > _SCORE_SLIDE_GAP
-    needs_slide = state["target"] != state["shown"]
-
-    if became_visible:
-        if needs_slide:
-            state["playing"] = True
-            state["from"] = state["shown"]
-            state["to"] = state["target"]
-            state["start"] = now
-        else:
-            state["playing"] = False
-    elif needs_slide and not state["playing"]:
-        state["playing"] = True
-        state["from"] = state["shown"]
-        state["to"] = state["target"]
-        state["start"] = now
-
-    if not state["playing"]:
-        return state["shown"], None, 1.0
-
-    elapsed = now - state["start"]
-    if elapsed >= SCORE_SLIDE_SECONDS:
-        state["shown"] = state["to"]
-        state["playing"] = False
-        if state["target"] != state["shown"]:
-            state["playing"] = True
-            state["from"] = state["shown"]
-            state["to"] = state["target"]
-            state["start"] = now
-            return state["from"], state["to"], 0.0
-        return state["shown"], None, 1.0
-
-    progress = _slide_ease(elapsed / SCORE_SLIDE_SECONDS)
-    return state["from"], state["to"], progress
-
-
 def _draw_score_glyphs(draw, text, x, y, color, align):
     text = str(text)
     width = gfx_7x11_width(text)
     glyph_x = x - width if align == "right" else x
     print_gfx_7x11(draw, text, glyph_x, y, color)
     return width
-
-
-def _draw_score_slide(image, *, old, new, progress, text_x, y, color, align):
-    old_text = str(old)
-    new_text = str(new)
-    old_w = gfx_7x11_width(old_text)
-    new_w = gfx_7x11_width(new_text)
-    clip_w = max(old_w, new_w, 1)
-    clip_h = SCORE_H
-    if align == "right":
-        clip_x = text_x - clip_w
-    else:
-        clip_x = text_x
-    clip_x = max(0, clip_x)
-    clip_y = y
-    box = (
-        clip_x,
-        clip_y,
-        min(FOCUS_WIDTH, clip_x + clip_w),
-        min(FOCUS_HEIGHT, clip_y + clip_h),
-    )
-    if box[2] <= box[0] or box[3] <= box[1]:
-        return
-    clip = image.crop(box)
-    clip_draw = ImageDraw.Draw(clip)
-    offset = int(round(progress * clip_h))
-    old_x = clip_w - old_w if align == "right" else 0
-    new_x = clip_w - new_w if align == "right" else 0
-    print_gfx_7x11(clip_draw, old_text, old_x, -offset, color)
-    print_gfx_7x11(clip_draw, new_text, new_x, clip_h - offset, color)
-    image.paste(clip, (box[0], box[1]))
 
 
 def _draw_team_stats(
@@ -472,7 +365,10 @@ def _draw_team_column(
     logo_x, text_x, align = _team_text_anchor(is_home)
     style.draw_team_logo(image, team, logo_x, 1, settings)
 
-    rank_label = _rank_text(rank) if style.show_ranks else ""
+    side_gap = logo_x - text_x if is_home else text_x - (logo_x + LOGO_SIZE)
+    roomy = side_gap >= 48
+
+    rank_label = _rank_text(rank) if style.show_ranks and roomy else ""
     if rank_label:
         rank_width = get_4x5_width(rank_label)
         if is_home:
@@ -487,7 +383,7 @@ def _draw_team_column(
             print_4x5(draw, rank_label, logo_x + LOGO_SIZE + 2, 3, YELLOW)
 
     record_width = 0
-    if record:
+    if record and roomy:
         record_width = get_4x5_width(record)
         if is_home:
             record_x = logo_x - RECORD_GAP - record_width
@@ -495,15 +391,16 @@ def _draw_team_column(
             record_x = logo_x + LOGO_SIZE + RECORD_GAP
         print_4x5(draw, record, record_x, 13, DIM_WHITE)
 
-    _draw_team_stats(
-        draw,
-        logo_x=logo_x,
-        is_home=is_home,
-        rush=rush,
-        passing=passing,
-        turnovers=turnovers,
-        record_width=record_width,
-    )
+    if roomy:
+        _draw_team_stats(
+            draw,
+            logo_x=logo_x,
+            is_home=is_home,
+            rush=rush,
+            passing=passing,
+            turnovers=turnovers,
+            record_width=record_width,
+        )
 
     name_x, name_w = _draw_team_name(
         draw,
@@ -514,60 +411,53 @@ def _draw_team_column(
         align=align,
     )
 
+    # Pregame on the short board has no score, so the record sits on
+    # the same edge as the abbreviation.
+    if record and not roomy and score is None:
+        record_width = get_4x5_width(record)
+        if align == "right":
+            record_x = name_x + name_w - record_width
+        else:
+            record_x = name_x
+        print_4x5(draw, record, record_x, 12, DIM_WHITE)
+
     if has_possession:
         if is_home:
-            _draw_possession_arrow(
-                draw,
-                x=name_x + name_w + 2,
-                y=2,
-                color=WHITE,
-                point_inward="left",
-            )
+            arrow_x = name_x + name_w + 2
+            if arrow_x + 6 <= logo_x - 1:
+                _draw_possession_arrow(
+                    draw,
+                    x=arrow_x,
+                    y=2,
+                    color=WHITE,
+                    point_inward="left",
+                )
         else:
-            _draw_possession_arrow(
-                draw,
-                x=name_x - 8,
-                y=2,
-                color=WHITE,
-                point_inward="right",
-            )
+            arrow_x = name_x - 8
+            if arrow_x >= logo_x + LOGO_SIZE + 1:
+                _draw_possession_arrow(
+                    draw,
+                    x=arrow_x,
+                    y=2,
+                    color=WHITE,
+                    point_inward="right",
+                )
 
     if score is not None:
-        if get_developer_settings().get("score_slide", SCORE_SLIDE):
-            old_score, new_score, progress = _score_slide_state(
-                game_id,
-                is_home,
-                score,
-            )
-            if new_score is None or progress >= 1:
-                _draw_score_glyphs(
-                    draw,
-                    old_score,
-                    text_x,
-                    SCORE_Y,
-                    score_color,
-                    align,
-                )
-            else:
-                _draw_score_slide(
-                    image,
-                    old=old_score,
-                    new=new_score,
-                    progress=progress,
-                    text_x=text_x,
-                    y=SCORE_Y,
-                    color=score_color,
-                    align=align,
-                )
-        else:
-            _draw_score_glyphs(
-                draw,
-                score,
-                text_x,
-                SCORE_Y,
-                score_color,
-                align,
-            )
+        paint_score(
+            image,
+            draw,
+            game_id=game_id,
+            part="home" if is_home else "away",
+            score=score,
+            x=text_x,
+            y=SCORE_Y,
+            color=score_color,
+            align=align,
+            font="7x11",
+            team_color=color,
+            settings=settings,
+        )
         if timeouts is not None:
             _draw_timeouts(
                 draw,
@@ -594,6 +484,7 @@ def _draw_large_field_tracker(
     away_color,
     distance=None,
     in_red_zone=False,
+    span=120,
 ):
     GRASS_A = (0, 118, 28)
     GRASS_B = (0, 92, 20)
@@ -603,8 +494,13 @@ def _draw_large_field_tracker(
     POST_YELLOW = (255, 205, 0)
     LACE_WHITE = (255, 255, 255)
 
-    ez_width = 10
-    playable_width = 100
+    span = max(36, min(120, int(span or 120)))
+    if span >= 120:
+        ez_width = 10
+        playable_width = 100
+    else:
+        ez_width = max(3, int(round(span * 10 / 120)))
+        playable_width = max(10, span - ez_width * 2)
     field_height = 4
 
     field_left = x
@@ -622,19 +518,27 @@ def _draw_large_field_tracker(
         fill=home_color,
     )
 
+    def yard_to_px(yards):
+        yards = max(0, min(100, yards))
+        if playable_width == 100:
+            return int(yards)
+        return int(round(yards * playable_width / 100.0))
+
+    stripe_w = 10 if playable_width == 100 else max(1, playable_width // 10)
     for stripe in range(10):
         shade = GRASS_A if stripe % 2 == 0 else GRASS_B
-        left = playable_left + stripe * 10
-        right = left + 9
+        left = playable_left + stripe * stripe_w
+        right = playable_right if stripe == 9 and playable_width != 100 else left + stripe_w - 1
         draw.rectangle([left, y, right, field_bottom], fill=shade)
 
     if in_red_zone:
         is_home_attacking = possession == home_team
+        zone_px = 19 if playable_width == 100 else max(2, yard_to_px(20) - 1)
         if is_home_attacking:
             zone_left = playable_left
-            zone_right = playable_left + 19
+            zone_right = playable_left + zone_px
         else:
-            zone_left = playable_right - 19
+            zone_left = playable_right - zone_px
             zone_right = playable_right
         draw.rectangle(
             [zone_left, y, zone_right, field_bottom],
@@ -651,14 +555,14 @@ def _draw_large_field_tracker(
     )
 
     for mark in (10, 20, 30, 40, 50, 60, 70, 80, 90):
-        mx = playable_left + mark
+        mx = playable_left + yard_to_px(mark)
         if mark in (25, 50, 75):
             continue
         draw.point((mx, y), fill=HASH)
         draw.point((mx, field_bottom), fill=HASH)
 
     for mark in (25, 50, 75):
-        mx = playable_left + mark
+        mx = playable_left + yard_to_px(mark)
         draw.line(
             [mx, y, mx, field_bottom],
             fill=LINE_COLOR if mark != 50 else WHITE,
@@ -678,7 +582,7 @@ def _draw_large_field_tracker(
             absolute_yards = 100 - yardline
 
     absolute_yards = max(0, min(100, absolute_yards))
-    pixel_offset = int(absolute_yards)
+    pixel_offset = yard_to_px(absolute_yards)
     scrimmage_x = playable_left + pixel_offset
 
     if distance is not None:
@@ -688,7 +592,10 @@ def _draw_large_field_tracker(
             distance_value = 0
 
         if distance_value > 0:
-            first_down_pixels = max(1, int(round(distance_value)))
+            if playable_width == 100:
+                first_down_pixels = max(1, int(round(distance_value)))
+            else:
+                first_down_pixels = max(1, yard_to_px(distance_value))
             if is_home_attacking:
                 first_down_x = scrimmage_x - first_down_pixels
             else:
@@ -783,16 +690,22 @@ def _draw_scheduled(image, draw, game, settings, style):
     cx = FOCUS_WIDTH // 2
 
     top_parts = []
-    if week:
+    if week and FOCUS_WIDTH >= 384:
         top_parts.append(f"WEEK {week}")
     if date:
         top_parts.append(date)
     top_text = "  ".join(top_parts)
     if top_text:
+        top_text = _fit_center(top_text, _center_text_limit(200), get_4x5_width)
         print_4x5_centered(draw, top_text, cx, 2, DIM_WHITE)
 
     if start_time:
-        print_gfx_5x7_centered(draw, start_time, cx, 11, WHITE)
+        span = max(16, RIGHT_PANEL_LEFT - LEFT_PANEL_RIGHT - 1)
+        if gfx_5x7_width(start_time) <= span:
+            print_gfx_5x7_centered(draw, start_time, cx, 11, WHITE)
+        else:
+            start_time = _fit_center(start_time, span, get_4x5_width)
+            print_4x5_centered(draw, start_time, cx, 12, WHITE)
 
     if broadcast:
         drawn = style.draw_broadcast_logo(
@@ -1116,11 +1029,18 @@ def _last_play_detail(game):
     if not last:
         return label
 
-    while last and get_4x5_width(f"{label} {last}") > 118:
+    while last and get_4x5_width(f"{label} {last}") > _center_text_limit(118):
         last = last[:-1]
     if not last:
         return label
     return f"{label} {last}"
+
+
+def _center_text_limit(full):
+    """Full-board callers keep the limit they already used."""
+    if FOCUS_WIDTH >= 384:
+        return full
+    return max(16, RIGHT_PANEL_LEFT - LEFT_PANEL_RIGHT - 6)
 
 
 def _fit_center(text, limit, width_of):
@@ -1150,6 +1070,32 @@ def _challenge_notice(game):
         top = "REVIEW"
     detail = " ".join(part for part in (call, result) if part)
     return top, detail
+
+
+def _draw_mini_situation(draw, cx, down_text, yard_text, color):
+    """Down, distance, and yard line in the small font on the short board."""
+    gap = 4
+    span = max(16, RIGHT_PANEL_LEFT - LEFT_PANEL_RIGHT - 1)
+    y = DOWN_Y + 1
+    if down_text and yard_text:
+        while (
+            yard_text
+            and get_4x5_width(down_text) + gap + get_4x5_width(yard_text) > span
+        ):
+            yard_text = yard_text[:-1].rstrip()
+        if get_4x5_width(down_text) > span:
+            down_text = _fit_center(down_text, span, get_4x5_width)
+            yard_text = ""
+        if down_text and yard_text:
+            down_w = get_4x5_width(down_text)
+            yard_w = get_4x5_width(yard_text)
+            start_x = cx - (down_w + gap + yard_w) // 2
+            print_4x5(draw, down_text, start_x, y, color)
+            print_4x5(draw, yard_text, start_x + down_w + gap, y, color)
+            return
+    text = _fit_center(down_text or yard_text, span, get_4x5_width)
+    if text:
+        print_4x5_centered(draw, text, cx, y, color)
 
 
 def _draw_live_center(draw, game, style):
@@ -1186,18 +1132,19 @@ def _draw_live_center(draw, game, style):
     yard_text = _format_yardline(game)
     detail = ""
     if challenge:
-        detail = _fit_center(challenge[1], 118, get_4x5_width)
-    elif not scoring:
+        detail = _fit_center(challenge[1], _center_text_limit(118), get_4x5_width)
+    elif not scoring and FOCUS_WIDTH >= 384:
         detail = _last_play_detail(game)
         if detail == down_text:
             detail = ""
 
     if challenge:
-        notice = _fit_center(challenge[0], 120, gfx_5x7_width)
+        notice = _fit_center(challenge[0], _center_text_limit(120), gfx_5x7_width)
         print_gfx_5x7_centered(draw, notice, cx, CLOCK_Y, FOUL_ORANGE)
     elif reviewing:
         print_gfx_5x7_centered(draw, "REVIEW", cx, CLOCK_Y, FOUL_ORANGE)
     elif top_text:
+        top_text = _fit_center(top_text, _center_text_limit(200), gfx_5x7_width)
         print_gfx_5x7_centered(draw, top_text, cx, CLOCK_Y, CLOCK_AMBER)
 
     color = YELLOW if scoring or _in_red_zone(game) else WHITE
@@ -1210,9 +1157,15 @@ def _draw_live_center(draw, game, style):
     if scoring and play_label and not challenge:
         if flash_on:
             print_gfx_5x7_centered(draw, play_label, cx, SCORING_Y, YELLOW)
+    elif FOCUS_WIDTH < 384 and (down_text or yard_text):
+        _draw_mini_situation(draw, cx, down_text, yard_text, color)
     elif down_text and yard_text:
         gap = 6
+        limit = _center_text_limit(200)
         down_width = gfx_5x7_width(down_text)
+        yard_room = max(8, limit - down_width - gap)
+        if gfx_5x7_width(yard_text) > yard_room:
+            yard_text = _fit_center(yard_text, yard_room, gfx_5x7_width)
         yard_width = gfx_5x7_width(yard_text)
         start_x = cx - (down_width + gap + yard_width) // 2
         print_gfx_5x7(draw, down_text, start_x, down_y, color)
@@ -1286,9 +1239,12 @@ def _draw_live(image, draw, game, settings, style):
             == str(game.yardline_side).upper()
             else "OPP"
         )
+        center_w = RIGHT_PANEL_LEFT - LEFT_PANEL_RIGHT - 1
+        field_span = min(120, max(36, center_w - 4))
+        field_x = LEFT_PANEL_RIGHT + 1 + max(0, (center_w - field_span) // 2)
         _draw_large_field_tracker(
             draw,
-            FIELD_X,
+            field_x,
             FIELD_Y,
             _safe_int(yardline),
             direction,
@@ -1298,6 +1254,7 @@ def _draw_live(image, draw, game, settings, style):
             style.team_color(away),
             game.distance,
             in_red_zone=_in_red_zone(game),
+            span=field_span,
         )
 
     _draw_live_center(draw, game, style)
@@ -1367,23 +1324,28 @@ def _draw_final(image, draw, game, settings, style):
 
 def render_football_focus(game, settings, style):
     """
-    Render a full-screen 384x32 football focus scoreboard.
+    Render a full-screen football focus scoreboard.
     """
+    from common.board import install_focus, restore_focus
 
-    image = Image.new(
-        "RGB",
-        (FOCUS_WIDTH, FOCUS_HEIGHT),
-        BLACK,
-    )
-    draw = ImageDraw.Draw(image)
+    install_focus(globals(), left=127, right=256, settings=settings)
+    try:
+        image = Image.new(
+            "RGB",
+            (FOCUS_WIDTH, FOCUS_HEIGHT),
+            BLACK,
+        )
+        draw = ImageDraw.Draw(image)
 
-    if _is_scheduled(game):
-        _draw_scheduled(image, draw, game, settings, style)
+        if _is_scheduled(game):
+            _draw_scheduled(image, draw, game, settings, style)
+            return image
+
+        if _is_final(game):
+            _draw_final(image, draw, game, settings, style)
+            return image
+
+        _draw_live(image, draw, game, settings, style)
         return image
-
-    if _is_final(game):
-        _draw_final(image, draw, game, settings, style)
-        return image
-
-    _draw_live(image, draw, game, settings, style)
-    return image
+    finally:
+        restore_focus(globals(), left=127, right=256)

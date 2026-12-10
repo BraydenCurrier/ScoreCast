@@ -1021,7 +1021,7 @@ def page_styles():
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="{font_href}" media="print" onload="this.media='all'">
     <noscript><link rel="stylesheet" href="{font_href}"></noscript>
-    <link rel="stylesheet" href="/static/app.css?v=39">
+    <link rel="stylesheet" href="/static/app.css?v=44">
     """ + """
     <script>
     (function () {
@@ -7636,7 +7636,22 @@ def settings_page():
     developer = get_developer_settings(settings)
     test_games_checked = "checked" if developer.get("test_games") else ""
     score_slide_checked = "checked" if developer.get("score_slide") else ""
+    board_panels = 3 if int(developer.get("panels") or 6) == 3 else 6
+    full_board_selected = "selected" if board_panels == 6 else ""
+    short_board_selected = "selected" if board_panels == 3 else ""
     developer_unlocked = bool(settings.get("developer_unlocked")) and is_root
+    try:
+        from experimental.iphone_notifications.web import settings_card_html
+
+        iphone_card = settings_card_html(settings)
+    except Exception:
+        iphone_card = ""
+    try:
+        from experimental.music.web import settings_card_html as music_card_html
+
+        music_card = music_card_html(settings)
+    except Exception:
+        music_card = ""
     developer_html = ""
     if developer_unlocked:
         developer_html = f"""
@@ -7700,11 +7715,32 @@ def settings_page():
                     <div>
                         <div class="settings-row-title">Score slide</div>
                         <div class="hint">
-                            Animate football focus scores when they change.
-                            Turn off to snap to the new number.
+                            Turn this off to snap every score to the new
+                            number.
                         </div>
                     </div>
                 </label>
+
+                <div class="settings-row">
+                    <div class="settings-row-copy">
+                        <div class="settings-row-title">Board length</div>
+                        <div class="hint">
+                            Full is six panels. Short is three. Score cards
+                            keep the same layout and scroll through the
+                            shorter window. Full-screen boards use the same
+                            arrangement, fitted to three panels. The app
+                            restarts so the panel chain matches.
+                        </div>
+                    </div>
+                    <select
+                        class="select-input dev-board-select"
+                        name="developer_panels"
+                        aria-label="Board length"
+                    >
+                        <option value="6" {full_board_selected}>6 panels</option>
+                        <option value="3" {short_board_selected}>3 panels</option>
+                    </select>
+                </div>
 
                 <div class="settings-row">
                     <div class="settings-row-copy">
@@ -7894,6 +7930,9 @@ def settings_page():
                 <a class="quiet-button" href="/logs">View</a>
             </div>
         </div>
+
+        {iphone_card}
+        {music_card}
 
         <form method="POST" action="/save_settings" data-autosave="1">
             <div class="card">
@@ -9493,9 +9532,16 @@ def save_settings():
         payload["weather"] = {"location": location}
         location_changed = location != previous
 
+    if request.form.get("animations_form") == "1":
+        from common.animations.settings import animation_settings_from_form
+
+        payload["animations"] = animation_settings_from_form(request.form)
+
     user = current_user()
     if user and user["role"] == "root" and request.form.get("developer_form") == "1":
-        payload["developer"] = {
+        from common.board import normalize_panels
+
+        developer_payload = {
             "test_games": (
                 request.form.get("developer_test_games") == "1"
             ),
@@ -9503,6 +9549,11 @@ def save_settings():
                 request.form.get("developer_score_slide") == "1"
             ),
         }
+        if request.form.get("developer_panels") is not None:
+            developer_payload["panels"] = normalize_panels(
+                request.form.get("developer_panels")
+            )
+        payload["developer"] = developer_payload
 
     update_settings(payload)
     if location_changed:
@@ -9672,9 +9723,12 @@ def clock_theme_preview():
         phase = float(request.args.get("phase") or 0)
     except (TypeError, ValueError):
         phase = 0
+    from common.board import board_width
+
     image = render_preview(
         with_logo_choice(theme_by_id(theme_id), settings),
         phase,
+        width=board_width(settings),
     )
     buffer = BytesIO()
     image.save(buffer, format="PNG")
@@ -10011,4 +10065,20 @@ register_setup_routes(
     app,
     render_auth_page=render_auth_page,
     establish_session=establish_session,
+)
+
+from experimental.iphone_notifications.web import register_routes as register_iphone_routes
+from experimental.music.web import register_routes as register_music_routes
+
+register_iphone_routes(
+    app,
+    login_required=login_required,
+    current_user=lambda: current_user(),
+    get_settings=lambda: get_settings(),
+)
+register_music_routes(
+    app,
+    login_required=login_required,
+    current_user=lambda: current_user(),
+    get_settings=lambda: get_settings(),
 )

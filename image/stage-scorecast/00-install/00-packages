@@ -5,3 +5,6 @@ ca-certificates
 python3
 python3-venv
 python3-pip
+bluez
+python3-dbus
+python3-gi

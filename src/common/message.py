@@ -242,13 +242,20 @@ def content_right(message):
     return right
 
 
+def _live_width():
+    from common.board import board_width
+
+    return board_width()
+
+
 def strip_width(message):
+    width = _live_width()
     if not message.get("scroll"):
-        return BOARD_WIDTH
+        return width
     right = content_right(message)
     if right <= 0:
-        return BOARD_WIDTH
-    return min(MAX_STRIP, max(right + LOOP_GAP, BOARD_WIDTH))
+        return width
+    return min(MAX_STRIP, max(right + LOOP_GAP, width))
 
 
 def render_strip(message):
@@ -276,9 +283,10 @@ def render_strip(message):
 def render_frame(message, offset=0):
     message = normalize_message(message)
     strip = render_strip(message)
-    frame = Image.new("RGB", (BOARD_WIDTH, BOARD_HEIGHT), _rgb(message["background"]))
+    frame_width = _live_width()
+    frame = Image.new("RGB", (frame_width, BOARD_HEIGHT), _rgb(message["background"]))
     if not message["scroll"]:
-        frame.paste(strip.crop((0, 0, BOARD_WIDTH, BOARD_HEIGHT)), (0, 0))
+        frame.paste(strip.crop((0, 0, frame_width, BOARD_HEIGHT)), (0, 0))
         return frame
     width = strip.width
     if width <= 0:
@@ -325,9 +333,10 @@ def render_message_frame(settings, now):
         offset = 0
     else:
         offset = int(float(now) * message["speed"]) % max(strip.width, 1)
-    frame = Image.new("RGB", (BOARD_WIDTH, BOARD_HEIGHT), _rgb(message["background"]))
+    frame_width = _live_width()
+    frame = Image.new("RGB", (frame_width, BOARD_HEIGHT), _rgb(message["background"]))
     if not message["scroll"]:
-        frame.paste(strip.crop((0, 0, min(strip.width, BOARD_WIDTH), BOARD_HEIGHT)), (0, 0))
+        frame.paste(strip.crop((0, 0, min(strip.width, frame_width), BOARD_HEIGHT)), (0, 0))
         return frame
     shift = int(offset) % strip.width
     frame.paste(strip, (-shift, 0))

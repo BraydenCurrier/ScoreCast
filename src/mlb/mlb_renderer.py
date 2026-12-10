@@ -1,3 +1,5 @@
+from common.animations.score import paint_score
+from common.game_ids import game_id
 from mlb.colors import YELLOW, WHITE, GREY, RED, team_color
 from common.broadcast import draw_broadcast_logo, game_logo_url
 from common.logo_store import draw_logo, get_selected_logo_variant
@@ -149,16 +151,32 @@ def _draw_pregame(image, draw, game, offset_x, settings):
         draw_broadcast_logo(image, game.broadcast, 31 + offset_x, 24, settings, game_logo_url(game))
 
 
-def _draw_scores(draw, game, offset_x, y):
-    away = str(game.away_score)
-    home = str(game.home_score)
-    print_gfx_5x7(draw, away, 2 + offset_x, y, YELLOW)
-    print_gfx_5x7(
-        draw,
-        home,
-        CARD_WIDTH - 2 - gfx_5x7_width(home) + offset_x,
-        y,
-        YELLOW,
+def _draw_scores(image, draw, game, offset_x, y, settings):
+    paint_score(
+        image, draw,
+        game_id=game_id(game),
+        part="away",
+        score=game.away_score,
+        x=2 + offset_x,
+        y=y,
+        color=YELLOW,
+        align="left",
+        font="5x7",
+        team_color=team_color(game.away),
+        settings=settings,
+    )
+    paint_score(
+        image, draw,
+        game_id=game_id(game),
+        part="home",
+        score=game.home_score,
+        x=CARD_WIDTH - 2 + offset_x,
+        y=y,
+        color=YELLOW,
+        align="right",
+        font="5x7",
+        team_color=team_color(game.home),
+        settings=settings,
     )
 
 
@@ -178,7 +196,7 @@ def render_baseball_game_onto(image, draw, game, offset_x, settings):
             CLOCK_Y,
             YELLOW,
         )
-        _draw_scores(draw, game, offset_x, SCORE_Y)
+        _draw_scores(image, draw, game, offset_x, SCORE_Y, settings)
         return
 
     draw_inning(draw, 27 + offset_x, 19, game.inning, game.top_inning, YELLOW)
@@ -188,14 +206,40 @@ def render_baseball_game_onto(image, draw, game, offset_x, settings):
     draw_base_diamond(draw, 31 + offset_x, 7, game.second)
 
     if game.away_score < 10:
-        print_gfx_5x7(draw, str(game.away_score), 9 + offset_x, 13, YELLOW)
+        away_x = 9 + offset_x
     else:
-        print_gfx_5x7(draw, str(game.away_score), 5 + offset_x, 13, YELLOW)
+        away_x = 5 + offset_x
+    paint_score(
+        image, draw,
+        game_id=game_id(game),
+        part="away",
+        score=game.away_score,
+        x=away_x,
+        y=13,
+        color=YELLOW,
+        align="left",
+        font="5x7",
+        team_color=team_color(game.away),
+        settings=settings,
+    )
 
     if game.home_score < 10:
-        draw_text_right(draw, game.home_score, 55 + offset_x, 13, YELLOW)
+        home_x = 55 + offset_x
     else:
-        draw_text_right(draw, game.home_score, 60 + offset_x, 13, YELLOW)
+        home_x = 60 + offset_x
+    paint_score(
+        image, draw,
+        game_id=game_id(game),
+        part="home",
+        score=game.home_score,
+        x=home_x,
+        y=13,
+        color=YELLOW,
+        align="right",
+        font="5x7",
+        team_color=team_color(game.home),
+        settings=settings,
+    )
 
     draw_outs(draw, 25 + offset_x, 26, game.outs)
 

@@ -1,3 +1,5 @@
+from common.animations.score import paint_score
+from common.game_ids import game_id
 from common.fonts import (
     get_3x5_width,
     get_4x5_width,
@@ -185,24 +187,30 @@ def _draw_red_pips(draw, count, x, y, *, align="left"):
         draw.rectangle([bx, y, bx + size - 1, y + size - 1], fill=RED)
 
 
-def _draw_scores(draw, game, offset_x):
-    away = str(game.away_score)
-    home = str(game.home_score)
-
-    print_gfx_5x7(
-        draw,
-        away,
-        NAME_LEFT_X + 2 + offset_x,
-        SCORE_Y,
-        YELLOW,
+def _draw_scores(image, draw, game, offset_x, settings):
+    paint_score(
+        image, draw,
+        game_id=game_id(game),
+        part="away",
+        score=game.away_score,
+        x=NAME_LEFT_X + 2 + offset_x,
+        y=SCORE_Y,
+        color=YELLOW,
+        align="left",
+        font="5x7",
+        settings=settings,
     )
-    home_width = gfx_5x7_width(home)
-    print_gfx_5x7(
-        draw,
-        home,
-        NAME_RIGHT_X - 2 - home_width + offset_x,
-        SCORE_Y,
-        YELLOW,
+    paint_score(
+        image, draw,
+        game_id=game_id(game),
+        part="home",
+        score=game.home_score,
+        x=NAME_RIGHT_X - 2 + offset_x,
+        y=SCORE_Y,
+        color=YELLOW,
+        align="right",
+        font="5x7",
+        settings=settings,
     )
 
 
@@ -286,7 +294,7 @@ def render_soccer_game_onto(image, draw, game, offset_x, settings):
             home_name_start - 2 + offset_x,
         )
 
-    _draw_scores(draw, game, offset_x)
+    _draw_scores(image, draw, game, offset_x, settings)
     _draw_red_pips(
         draw,
         game.away_reds,

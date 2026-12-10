@@ -41,6 +41,8 @@ class DeveloperAccessTests(unittest.TestCase):
         html = self._page({"developer_unlocked": True}, "root")
         self.assertIn('id="developer"', html)
         self.assertIn("Hide developer options", html)
+        self.assertIn("Board length", html)
+        self.assertIn('name="developer_panels"', html)
         self.assertNotIn('id="version_unlock"', html)
 
     def test_other_profiles_cannot_unlock(self):

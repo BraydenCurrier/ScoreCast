@@ -1,4 +1,6 @@
+from common.animations.score import paint_score
 from common.fonts import print_3x5, print_3x5_right, print_4x5, print_4x5_centered, print_4x5_right, print_clock, print_gfx_5x7, draw_text_right
+from common.game_ids import game_id
 from cfb.colors import GREY, WHITE, YELLOW, BALL_BROWN, team_color
 from common.logo_store import draw_logo, get_selected_logo_variant
 from common.broadcast import draw_broadcast_logo, game_logo_url
@@ -192,6 +194,23 @@ def draw_field_tracker(draw, x,  y, yardline, possession_direction, possession, 
     draw.line([(rx + 1, y + 3), (rx + 1, y + 5)], fill=POST_YELLOW) 
 
 
+def _led_score(image, draw, game, settings, score, x, y, *, part, align, team):
+    paint_score(
+        image,
+        draw,
+        game_id=game_id(game),
+        part=part,
+        score=score,
+        x=x,
+        y=y,
+        color=YELLOW,
+        align=align,
+        font="5x7",
+        team_color=team_color(team),
+        settings=settings,
+    )
+
+
 def render_football_game_onto(image, draw, game, offset_x, settings):
 
     away_color = team_color(game.away)
@@ -224,14 +243,22 @@ def render_football_game_onto(image, draw, game, offset_x, settings):
         if(game.status == "STATUS_FINAL" or game.status == "STATUS_FINAL_OVERTIME"):
             # print scores centered
             if game.away_score < 10:
-                print_gfx_5x7(draw, str(game.away_score), 21 + offset_x, 12, YELLOW)
+                away_x = 21 + offset_x
             else:
-                print_gfx_5x7(draw, str(game.away_score), 18 + offset_x, 12, YELLOW)
+                away_x = 18 + offset_x
+            _led_score(
+                image, draw, game, settings, game.away_score, away_x, 12,
+                part="away", align="left", team=game.away,
+            )
 
             if game.home_score < 10:
-                draw_text_right(draw, game.home_score, 80 + offset_x, 12, YELLOW)
+                home_x = 80 + offset_x
             else:
-                draw_text_right(draw, game.home_score, 84 + offset_x, 12, YELLOW)
+                home_x = 84 + offset_x
+            _led_score(
+                image, draw, game, settings, game.home_score, home_x, 12,
+                part="home", align="right", team=game.home,
+            )
             
             print_4x5_centered(draw, "FINAL", 52 + offset_x, 13, YELLOW)
 
@@ -320,14 +347,22 @@ def render_football_game_onto(image, draw, game, offset_x, settings):
 
             # print scores centered
             if game.away_score < 10:
-                print_gfx_5x7(draw, str(game.away_score), 21 + offset_x, 14, YELLOW)
+                away_x = 21 + offset_x
             else:
-                print_gfx_5x7(draw, str(game.away_score), 18 + offset_x, 14, YELLOW)
+                away_x = 18 + offset_x
+            _led_score(
+                image, draw, game, settings, game.away_score, away_x, 14,
+                part="away", align="left", team=game.away,
+            )
 
             if game.home_score < 10:
-                draw_text_right(draw, game.home_score, 80 + offset_x, 14, YELLOW)
+                home_x = 80 + offset_x
             else:
-                draw_text_right(draw, game.home_score, 84 + offset_x, 14, YELLOW)
+                home_x = 84 + offset_x
+            _led_score(
+                image, draw, game, settings, game.home_score, home_x, 14,
+                part="home", align="right", team=game.home,
+            )
 
 def render_game_strip_onto(image, draw, game, offset_x, settings):
     # away logo

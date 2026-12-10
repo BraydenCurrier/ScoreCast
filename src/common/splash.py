@@ -382,22 +382,26 @@ def _draw_standby(
     ink = colors["ink"] if colors else None
     mark = colors["mark"] if colors else None
     margin = 14 if width >= 320 else 6
-    mark_right = _draw_mark(
-        draw,
-        margin,
-        center_y,
-        text=mark or BLUE,
-        rule=mark or CYAN,
-    )
+    # The full board keeps the GameLine mark on the left. The short
+    # board is the clock only, centered.
+    if width >= 320:
+        mark_right = _draw_mark(
+            draw,
+            margin,
+            center_y,
+            text=mark or BLUE,
+            rule=mark or CYAN,
+        )
+    else:
+        mark_right = None
 
     time_width = _clock_width(time_text)
     period_width = get_4x5_width(period) if period else 0
     group_gap = 5 if period else 0
     group_width = time_width + group_gap + period_width
     group_x = (width - group_width) // 2
-    min_group_x = mark_right + 12
-    if group_x < min_group_x:
-        group_x = min_group_x
+    if mark_right is not None and group_x < mark_right + 12:
+        group_x = mark_right + 12
 
     _draw_clock(
         draw,

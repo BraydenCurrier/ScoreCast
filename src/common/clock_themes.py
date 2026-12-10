@@ -289,8 +289,12 @@ def team_field_color(color):
     return tuple(max(0, min(48, int(channel * scale))) for channel in (red, green, blue))
 
 
-# Sit between GAMELINE and the clock, and between the clock and the date.
-_LOGO_SLOTS = ((100, 1), (254, 1))
+def _logo_slots(width):
+    """Team marks flank the clock. The full board keeps its original seats."""
+    if width >= 320:
+        return ((100, 1), (254, 1))
+    inset = 2
+    return ((inset, 1), (max(inset, width - 30 - inset), 1))
 _LOGO_CACHE = {}
 
 
@@ -348,7 +352,7 @@ def _paint_team(image, theme, moment):
 
     logo = _theme_logo(theme)
     mark = _show_color(_rgb(theme.get("accent"), field))
-    for origin_x, origin_y in _LOGO_SLOTS:
+    for origin_x, origin_y in _logo_slots(width):
         if logo is not None:
             image.paste(logo, (origin_x, origin_y), logo)
         else:

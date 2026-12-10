@@ -196,13 +196,18 @@ def render_bet_ticket(ticket: BetTicket) -> Image.Image:
 
 
 def render_bet_notice(notice: dict) -> Image.Image:
-    image = Image.new("RGB", (384, 32), BLACK)
+    from common.board import board_width
+
+    width = board_width()
+    image = Image.new("RGB", (width, 32), BLACK)
     draw = ImageDraw.Draw(image)
     title = str(notice.get("title") or "BET").upper()
     detail = str(notice.get("detail") or "").upper()
-    print_gfx_5x7(draw, title[:22], 8, 4, YELLOW)
+    while title and gfx_5x7_width(title) > width - 16:
+        title = title[:-1]
+    print_gfx_5x7(draw, title, 8, 4, YELLOW)
     if detail:
-        print_4x5(draw, _fit(detail, 360), 8, 20, WHITE)
+        print_4x5(draw, _fit(detail, width - 16), 8, 20, WHITE)
     return image
 
 

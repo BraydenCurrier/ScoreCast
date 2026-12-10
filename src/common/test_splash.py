@@ -116,6 +116,30 @@ class SplashTests(unittest.TestCase):
         self.assertIn(splash.BAR_OFF, pixels)
         self.assertIs(splash.render_idle_splash(384, 32), image)
 
+    def test_short_clock_drops_the_wordmark_and_stays_centered(self):
+        splash._link_cache.update(
+            {"bars": 3, "kind": "wifi", "at": time.monotonic()}
+        )
+        with (
+            patch.object(splash, "datetime", _Clock),
+            patch.object(
+                splash,
+                "_display_zone",
+                return_value=ZoneInfo("America/Chicago"),
+            ),
+        ):
+            splash._standby_cache["checked_at"] = 0.0
+            full = splash.render_idle_splash(384, 32)
+            splash._standby_cache["checked_at"] = 0.0
+            short = splash.render_idle_splash(192, 32)
+
+        self.assertEqual(short.size, (192, 32))
+        self.assertIn(splash.BLUE, set(_pixels(full)))
+        self.assertNotIn(splash.BLUE, set(_pixels(short)))
+        whites = [x for x in range(192) if short.getpixel((x, 12)) == splash.WHITE]
+        self.assertTrue(whites)
+        self.assertLess(abs((whites[0] + whites[-1]) // 2 - 96), 16)
+
     def test_signal_strength_redraws_when_the_minute_holds(self):
         splash._link_cache.update(
             {"bars": 4, "kind": "wifi", "at": time.monotonic()}

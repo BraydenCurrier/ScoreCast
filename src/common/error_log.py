@@ -37,6 +37,7 @@ _CATALOG = {
     "CARD-DRAW": "A score card could not be drawn. That game shows an error card instead.",
     "TICKER-REBUILD": "The scrolling board could not be rebuilt.",
     "DISPLAY-DRAW": "The board could not update the picture it is showing.",
+    "ANIMATION": "A display animation could not finish. The board showed the still picture instead.",
     "MESSAGE-DRAW": "A custom message could not be drawn on the board.",
     "BETS-REFRESH": "Tracked bets could not be refreshed.",
     "BET-STORE": "Saved bets could not be opened.",
@@ -47,6 +48,7 @@ _CATALOG = {
     "WEB-BIND": "The app could not open its page on that port.",
     "WEB-ERROR": "A page in the app hit an unexpected error.",
     "APP-CRASH": "The app hit an unexpected error.",
+    "IPHONE-BT": "The experimental iPhone notification test hit a Bluetooth problem. Sports scores are unaffected.",
 }
 
 

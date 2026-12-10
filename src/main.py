@@ -14,8 +14,20 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from PIL import Image, ImageDraw
 
+from common.animations.display import DisplayDirector, strip_identity
+from common.board import board_panels, board_width, relaunch_board
+from common.animations.score import (
+    animations_active,
+    card_phase,
+    note_published_scores,
+    score_frame_token,
+    suppress_score_animations,
+)
+from common.animations.settings import resolve_animation_settings
+from common.animations.startup import run_startup
+from common.animations.teams import accents as team_accents
 from common.matrix import PANEL_REFRESH_HZ, create_matrix
-from common.message import render_message_frame
+from common.message import message_from_settings, message_token, render_message_frame
 from common.refresh import (
     QUIET_REFRESH_SECONDS,
     due_sports as sports_that_are_due,
@@ -54,6 +66,13 @@ from fantasy.renderer import (
 from alerts.manager import possession_alert_manager
 from alerts.renderer import render_possession_alert
 from alerts.watcher import possession_watch_loop
+from experimental.iphone_notifications.service import (
+    iphone_notification_frame,
+    sync_iphone_notifications,
+    tick_iphone_notifications,
+)
+from experimental.music.service import music_frame, sync_music
+from common.animations.engine import PRIORITY_MUSIC
 
 from mlb.api import get_today_games as get_live_mlb
 from mlb.mlb_renderer import render_game_strip_onto as draw_mlb_strip
@@ -779,6 +798,7 @@ def card_cache_key(game, settings, logo_signature=None):
         game_signature(game),
         logo_signature,
         page,
+        card_phase(game_id(game)),
     )
 
 
@@ -905,6 +925,10 @@ def publish_games(games):
         _games = games
         _games_revision += 1
         set_latest_games(games)
+    try:
+        note_published_scores(games)
+    except Exception as error:
+        record_error("DISPLAY-DRAW", error, source="animation")
 
 
 def rebuild_visible_games_if_needed(settings):
@@ -1256,7 +1280,7 @@ def run_web_server():
     serve(8080)
 
 
-def load_initial_games():
+def load_initial_games(report=None):
     """Fetch every league before the board starts scrolling.
 
     Wi-Fi often has no DNS for a few seconds after boot. Keep trying
@@ -1266,10 +1290,19 @@ def load_initial_games():
     if get_developer_settings().get("test_games"):
         return sample_games(), set()
 
+    def say(text):
+        if report is None:
+            return
+        try:
+            report(text)
+        except Exception:
+            pass
+
     deadline = time.monotonic() + STARTUP_FETCH_DEADLINE
     games = []
     errors = {}
     announced = False
+    say("NETWORK")
     while not _dns_ready():
         if time.monotonic() >= deadline:
             break
@@ -1278,6 +1311,7 @@ def load_initial_games():
             announced = True
         time.sleep(STARTUP_FETCH_PAUSE)
 
+    say("SCORES")
     while True:
         sports_results, errors = fetch_all_sports()
         games = combine_sports_results(
@@ -1299,6 +1333,8 @@ def load_initial_games():
 
 if __name__ == "__main__":
     install_excepthook()
+    DISPLAY_WIDTH = board_width()
+    _running_panels = board_panels()
     canvas_key, scroll_columns, capture_buffer = load_panel_shift()
     matrix = create_matrix()
     frame_canvas = matrix.CreateFrameCanvas()
@@ -1397,42 +1433,58 @@ if __name__ == "__main__":
     start_timezone_refresh()
     start_weather_refresh()
 
+    director = DisplayDirector()
+
     failed_sports = set()
     if setup_holds_display():
         publish_games([])
     else:
-        ensure_network_timezone(block=True, timeout=4)
-        zone_status = timezone_status()
-        print(
-            "Display timezone: "
-            f"{zone_status['effective']} ({zone_status['source']})"
-        )
-        present_frame(
-            render_idle_splash(
-                DISPLAY_WIDTH,
-                MATRIX_HEIGHT,
+        def boot(report):
+            report("CLOCK")
+            ensure_network_timezone(block=True, timeout=4)
+            zone_status = timezone_status()
+            print(
+                "Display timezone: "
+                f"{zone_status['effective']} ({zone_status['source']})"
             )
-        )
-        refresh_fantasy_avatars_on_startup()
-        try:
-            init_bet_store()
-            refresh_open_bets()
-        except Exception as error:
-            print("Bet tracker init deferred:", error)
-            record_error("BET-STORE", error, source="bets")
-        try:
-            refresh_player_cards()
-        except Exception as error:
-            print("Player card refresh deferred:", error)
-            record_error("PLAYERS-REFRESH", error, source="players")
+            report("FANTASY")
+            refresh_fantasy_avatars_on_startup()
+            report("BETS")
+            try:
+                init_bet_store()
+                refresh_open_bets()
+            except Exception as error:
+                print("Bet tracker init deferred:", error)
+                record_error("BET-STORE", error, source="bets")
+            report("PLAYERS")
+            try:
+                refresh_player_cards()
+            except Exception as error:
+                print("Player card refresh deferred:", error)
+                record_error("PLAYERS-REFRESH", error, source="players")
 
-        initial_games, failed_sports = load_initial_games()
-        publish_games(initial_games)
-        try:
-            refresh_open_bets()
-        except Exception as error:
-            print("Bet refresh deferred:", error)
-            record_error("BETS-REFRESH", error, source="bets")
+            report("SCORES")
+            games, failed = load_initial_games(report)
+            publish_games(games)
+            report("BETS")
+            try:
+                refresh_open_bets()
+            except Exception as error:
+                print("Bet refresh deferred:", error)
+                record_error("BETS-REFRESH", error, source="bets")
+            report("READY")
+            return games, failed
+
+        opening, boot_result = run_startup(
+            present_frame,
+            DISPLAY_WIDTH,
+            MATRIX_HEIGHT,
+            resolve_animation_settings(get_settings()),
+            boot,
+        )
+        _initial_games, failed_sports = boot_result
+        if opening is not None:
+            director.seed(opening, ("startup",))
 
     current_game = 0
     scroll_x = 0.0
@@ -1451,6 +1503,7 @@ if __name__ == "__main__":
     presented_leaderboard_page = None
     presented_lights = None
     presented_twinkle = None
+    presented_score_token = None
 
 
     def note_external_frame():
@@ -1527,6 +1580,7 @@ if __name__ == "__main__":
             _ticker_revision,
             leaderboard_page_token(visible_games),
             lights,
+            score_frame_token(),
         )
         if token == ticker_strip["token"] and ticker_strip["rgb"] is not None:
             return ticker_strip
@@ -1586,8 +1640,49 @@ if __name__ == "__main__":
             until_column = next_column_due - time.monotonic()
             if until_column < remaining:
                 remaining = until_column
+        if animations_active():
+            # A moving score needs about 30 frames a second. This
+            # only shortens the wait while a number is sliding.
+            step = 1.0 / 30.0
+            if step < remaining:
+                remaining = step
         if remaining > 0:
             time.sleep(remaining)
+
+    def capture_board():
+        image = ticker_strip.get("image")
+        period = ticker_strip.get("period") or 0
+        if scroll_mode["fast"] and image is not None and period > 0:
+            snap = Image.new("RGB", (DISPLAY_WIDTH, MATRIX_HEIGHT), (0, 0, 0))
+            paint_viewport(snap, image, scroll_origin_px, period)
+            return snap
+        return frame_image.copy()
+
+    def show_frame(image, identity, accent=None, animate=True, priority=None):
+        if director.on_strip:
+            try:
+                snap = capture_board()
+            except Exception:
+                snap = None
+            if snap is not None:
+                director.remember(snap)
+        try:
+            frame = director.show(
+                image,
+                identity,
+                now=time.monotonic(),
+                settings=settings,
+                accent=accent,
+                animate=animate,
+                priority=priority,
+            )
+        except Exception as error:
+            record_error("ANIMATION", error, source="animation")
+            frame = image
+        present_frame(frame)
+
+    def board_identity(games):
+        return strip_identity(get_sport(game) for game in games)
 
     while True:
         frame_started_at = time.monotonic()
@@ -1597,10 +1692,18 @@ if __name__ == "__main__":
             settings = get_settings()
             last_settings_poll = now
 
-            test_games = get_developer_settings(settings).get("test_games")
+            developer = get_developer_settings(settings)
+            test_games = developer.get("test_games")
             if test_games != last_test_games:
                 last_test_games = test_games
                 forget_sport_fetch_times()
+            if developer.get("panels") != _running_panels:
+                print("Board length changed. Restarting to match the panel chain.")
+                relaunch_board()
+            sync_iphone_notifications(settings)
+            sync_music(settings)
+
+        tick_iphone_notifications(now)
 
         if now - last_update_poll >= UPDATE_POLL_INTERVAL:
             update_in_progress = is_update_in_progress()
@@ -1617,9 +1720,9 @@ if __name__ == "__main__":
             if brightness != last_brightness:
                 matrix.brightness = brightness
                 last_brightness = brightness
-            present_frame(
-                render_setup_display(DISPLAY_WIDTH, MATRIX_HEIGHT)
-            )
+            setup_frame = render_setup_display(DISPLAY_WIDTH, MATRIX_HEIGHT)
+            director.snap(setup_frame, ("setup",))
+            present_frame(setup_frame)
             frame_elapsed = time.monotonic() - frame_started_at
             sleep_time = frame_delay - frame_elapsed
             if sleep_time > 0:
@@ -1642,6 +1745,8 @@ if __name__ == "__main__":
 
             if not display_sleeping:
                 # Blank the physical LED matrix once.
+                suppress_score_animations()
+                director.snap(black_frame, ("sleep",))
                 present_frame(black_frame)
 
                 # Keep brightness within the rgbmatrix
@@ -1659,6 +1764,9 @@ if __name__ == "__main__":
             continue
 
         if display_sleeping:
+            # The next published snapshot snaps, so scores that
+            # changed while the panel was dark do not all slide at once.
+            suppress_score_animations()
             # Restore the configured brightness.
             matrix.brightness = brightness
 
@@ -1679,12 +1787,13 @@ if __name__ == "__main__":
                 last_brightness = brightness
                 ticker_canvas_state.clear()
 
-            present_frame(
+            show_frame(
                 render_idle_splash(
                     DISPLAY_WIDTH,
                     MATRIX_HEIGHT,
                     "UPDATING",
-                )
+                ),
+                ("updating",),
             )
 
             frame_elapsed = time.monotonic() - frame_started_at
@@ -1729,8 +1838,17 @@ if __name__ == "__main__":
                 now=now,
             )
 
-            present_frame(
-                alert_frame
+            show_frame(
+                alert_frame,
+                (
+                    "alert",
+                    active_alert.game_id,
+                    active_alert.alert_type,
+                    active_alert.team,
+                    active_alert.created_at,
+                ),
+                accent=(active_alert.primary, active_alert.accent),
+                animate=resolve_animation_settings(settings).alert_motion,
             )
 
             frame_elapsed = (
@@ -1750,6 +1868,20 @@ if __name__ == "__main__":
 
             continue
 
+        notice = iphone_notification_frame(now)
+        if notice is not None:
+            note_external_frame()
+            show_frame(
+                notice.image,
+                notice.identity,
+                accent=(notice.accent, notice.accent),
+            )
+            frame_elapsed = time.monotonic() - frame_started_at
+            sleep_time = frame_delay - frame_elapsed
+            if sleep_time > 0:
+                time.sleep(sleep_time)
+            continue
+
         try:
             message_frame = render_message_frame(settings, now)
         except Exception as error:
@@ -1758,7 +1890,14 @@ if __name__ == "__main__":
             message_frame = None
         if message_frame is not None:
             note_external_frame()
-            present_frame(message_frame)
+            try:
+                message_identity = (
+                    "message",
+                    message_token(message_from_settings(settings)),
+                )
+            except Exception:
+                message_identity = ("message",)
+            show_frame(message_frame, message_identity)
             frame_elapsed = time.monotonic() - frame_started_at
             sleep_time = frame_delay - frame_elapsed
             if sleep_time > 0:
@@ -1871,8 +2010,19 @@ if __name__ == "__main__":
                     settings,
                 )
 
-            present_frame(
-                focus_frame
+            accent = None
+            try:
+                accent = team_accents(
+                    get_sport(focus_game),
+                    getattr(focus_game, "away", ""),
+                    getattr(focus_game, "home", ""),
+                )
+            except Exception:
+                accent = None
+            show_frame(
+                focus_frame,
+                ("focus", get_sport(focus_game), game_id(focus_game)),
+                accent=accent,
             )
 
             frame_elapsed = (
@@ -1899,7 +2049,29 @@ if __name__ == "__main__":
         )
         if notice is not None:
             note_external_frame()
-            present_frame(render_bet_notice(notice))
+            show_frame(
+                render_bet_notice(notice),
+                ("bet", str(notice.get("id") or "")),
+            )
+            frame_elapsed = time.monotonic() - frame_started_at
+            sleep_time = frame_delay - frame_elapsed
+            if sleep_time > 0:
+                time.sleep(sleep_time)
+            continue
+
+        try:
+            music = music_frame(now, standby=False)
+        except Exception:
+            music = None
+        if music is not None:
+            note_external_frame()
+            show_frame(
+                music.image,
+                music.identity,
+                accent=(music.accent, music.accent),
+                animate=music.animate,
+                priority=PRIORITY_MUSIC,
+            )
             frame_elapsed = time.monotonic() - frame_started_at
             sleep_time = frame_delay - frame_elapsed
             if sleep_time > 0:
@@ -1917,14 +2089,34 @@ if __name__ == "__main__":
             visible_games = _visible_games_cache or []
 
         if not visible_games:
+            try:
+                standby_music = music_frame(now, standby=True)
+            except Exception:
+                standby_music = None
+            if standby_music is not None:
+                note_external_frame()
+                show_frame(
+                    standby_music.image,
+                    standby_music.identity,
+                    accent=(standby_music.accent, standby_music.accent),
+                    animate=standby_music.animate,
+                    priority=PRIORITY_MUSIC,
+                )
+                frame_elapsed = time.monotonic() - frame_started_at
+                sleep_time = frame_delay - frame_elapsed
+                if sleep_time > 0:
+                    time.sleep(sleep_time)
+                continue
+
             note_external_frame()
 
-            present_frame(
+            show_frame(
                 render_idle_splash(
                     DISPLAY_WIDTH,
                     MATRIX_HEIGHT,
                     games=idle_board_games(settings),
-                )
+                ),
+                ("standby",),
             )
 
             frame_elapsed = time.monotonic() - frame_started_at
@@ -1936,6 +2128,14 @@ if __name__ == "__main__":
             continue
 
         if scroll_mode["fast"]:
+            identity = board_identity(visible_games)
+            if director.on_strip and director.needs(identity):
+                try:
+                    leaving = capture_board()
+                except Exception:
+                    leaving = None
+                if leaving is not None:
+                    director.remember(leaving)
             strip = ensure_ticker_strip(visible_games, settings)
             period = strip["period"]
             if period > 0 and strip["rgb"] is not None:
@@ -1950,6 +2150,49 @@ if __name__ == "__main__":
                         f"Scroll locked to {actual_speed:.1f} pixels per second "
                         f"({locked_fraction} refreshes per column)."
                     )
+                if director.needs(identity):
+                    paint_viewport(
+                        frame_image,
+                        strip["image"],
+                        scroll_origin_px,
+                        period,
+                    )
+                    show_frame(frame_image, identity)
+                    frame_elapsed = time.monotonic() - frame_started_at
+                    sleep_time = frame_delay - frame_elapsed
+                    if sleep_time > 0:
+                        time.sleep(sleep_time)
+                    continue
+
+                if animations_active():
+                    paint_viewport(
+                        frame_image,
+                        strip["image"],
+                        scroll_origin_px,
+                        period,
+                    )
+                    present_frame(frame_image)
+                    director.mark_strip(identity)
+                    column_interval = 1.0 / max(scroll_speed, 1.0)
+                    if locked_fraction:
+                        column_interval = locked_fraction / float(PANEL_REFRESH_HZ)
+                    tick = time.monotonic()
+                    if (
+                        next_column_due is None
+                        or scheduled_scroll_speed != scroll_speed
+                    ):
+                        scheduled_scroll_speed = scroll_speed
+                        next_column_due = tick + column_interval
+                    elif tick >= next_column_due:
+                        scroll_origin_px += 1
+                        next_column_due += column_interval
+                        if tick >= next_column_due:
+                            next_column_due = tick + column_interval
+                    delay = min(next_column_due, tick + (1.0 / 30.0)) - time.monotonic()
+                    if delay > 0:
+                        time.sleep(delay)
+                    continue
+
                 origin = scroll_origin_px % period
                 present_ticker(
                     origin,
@@ -1958,6 +2201,7 @@ if __name__ == "__main__":
                     locked_fraction,
                 )
                 scroll_origin_px += 1
+                director.mark_strip(identity)
                 continue
 
             scroll_mode["fast"] = False
@@ -1992,6 +2236,15 @@ if __name__ == "__main__":
                 current_game = 0
 
         scroll_column = int(scroll_x)
+        identity = board_identity(visible_games)
+        score_token = score_frame_token()
+        if director.on_strip and director.needs(identity):
+            try:
+                leaving = capture_board()
+            except Exception:
+                leaving = None
+            if leaving is not None:
+                director.remember(leaving)
 
         # The panel only moves when the integer column changes.
         # Identical columns already on the matrix stay there.
@@ -2006,7 +2259,9 @@ if __name__ == "__main__":
             and leaderboard_page == presented_leaderboard_page
             and lights == presented_lights
             and twinkle_phase == presented_twinkle
+            and score_token == presented_score_token
             and presented_frame_signature is not None
+            and not director.needs(identity)
         ):
             sleep_ticker_frame()
             continue
@@ -2034,9 +2289,14 @@ if __name__ == "__main__":
         if lights:
             drape_christmas_lights(frame_image, spans, time.monotonic())
 
-        present_frame(frame_image)
+        if director.needs(identity):
+            show_frame(frame_image, identity)
+        else:
+            present_frame(frame_image)
+            director.mark_strip(identity)
 
         presented_scroll_column = scroll_column
+        presented_score_token = score_token
         presented_game_index = current_game
         presented_frame_signature = _cache_signature
         presented_ticker_revision = _ticker_revision

@@ -1,6 +1,8 @@
 from PIL import Image, ImageDraw
 
+from common.animations.score import paint_score
 from common.broadcast import draw_broadcast_logo, game_logo_url
+from common.game_ids import game_id
 from common.countdown import kickoff_countdown
 from common.fonts import (
     get_3x5_width,
@@ -13,7 +15,6 @@ from common.fonts import (
     print_4x5_right,
     print_gfx_5x7,
     print_gfx_5x7_centered,
-    print_gfx_7x11,
 )
 from mlb.colors import WHITE, YELLOW, team_color
 from mlb.mlb_renderer import (
@@ -263,11 +264,15 @@ def _draw_team_column(
 
     if record:
         record_width = get_4x5_width(record)
+        abbr_width = gfx_5x7_width(team)
         if is_home:
             record_x = logo_x - NAME_STAT_GAP - record_width
+            record_fits = record_x >= text_x + abbr_width + 2
         else:
             record_x = logo_x + LOGO_SIZE + NAME_STAT_GAP
-        print_4x5(draw, record, record_x, 13, DIM_WHITE)
+            record_fits = record_x + record_width <= text_x - abbr_width - 2
+        if record_fits:
+            print_4x5(draw, record, record_x, 13, DIM_WHITE)
 
     abbr_width = gfx_5x7_width(team)
     abbr_x = text_x - abbr_width if align_right else text_x
@@ -278,10 +283,20 @@ def _draw_team_column(
     )
 
     if score is not None:
-        text = str(score)
-        score_width = gfx_7x11_width(text)
-        score_x = text_x - score_width if align_right else text_x
-        print_gfx_7x11(draw, text, score_x, SCORE_Y, YELLOW)
+        paint_score(
+            image,
+            draw,
+            game_id=game_id(game),
+            part="home" if is_home else "away",
+            score=score,
+            x=text_x,
+            y=SCORE_Y,
+            color=YELLOW,
+            align="right" if align_right else "left",
+            font="7x11",
+            team_color=color,
+            settings=settings,
+        )
 
     if player:
         name, stat = player
@@ -305,9 +320,9 @@ def _draw_team_column(
             )
 
 
-def _draw_bases(draw, game, cx, size=8):
-    draw_base_diamond(draw, cx - 12, 21, bool(game.third), size=size)
-    draw_base_diamond(draw, cx + 12, 21, bool(game.first), size=size)
+def _draw_bases(draw, game, cx, size=8, spread=12):
+    draw_base_diamond(draw, cx - spread, 21, bool(game.third), size=size)
+    draw_base_diamond(draw, cx + spread, 21, bool(game.first), size=size)
     draw_base_diamond(draw, cx, 9, bool(game.second), size=size)
 
 
@@ -530,6 +545,9 @@ def _draw_live(image, draw, game, settings):
 
     center_left = LEFT_PANEL_RIGHT + 1
     center_right = RIGHT_PANEL_LEFT - 1
+    if center_right - center_left + 1 < 100:
+        _draw_compact_center(draw, game, center_left, center_right)
+        return
     zone_w = 21
     pitch_w = 50
     pitch_gap = 2
@@ -564,17 +582,44 @@ def _draw_live(image, draw, game, settings):
     _draw_bases(draw, game, bases_cx)
 
 
+def _draw_compact_center(draw, game, center_left, center_right):
+    """Same center pieces as the full board, packed into the short middle."""
+    span = center_right - center_left + 1
+    zone_w = 15
+    situation_w = 14
+    bases_size = 5
+    bases_spread = 7
+    bases_w = bases_spread * 2 + bases_size * 2
+    gap = 3
+    content_w = zone_w + situation_w + bases_w + gap * 2
+    if content_w > span:
+        zone_w = max(11, zone_w - (content_w - span))
+        content_w = zone_w + situation_w + bases_w + gap * 2
+    group_left = center_left + max(0, (span - content_w) // 2)
+    situation_cx = group_left + zone_w + gap + situation_w // 2
+    bases_cx = situation_cx + situation_w // 2 + gap + bases_w // 2
+    _draw_strike_zone(draw, game, group_left, 3, box_w=zone_w)
+    _draw_situation(draw, game, situation_cx)
+    _draw_bases(draw, game, bases_cx, size=bases_size, spread=bases_spread)
+
+
 def render_mlb_focus(game, settings):
-    image = Image.new("RGB", (FOCUS_WIDTH, FOCUS_HEIGHT), BLACK)
-    draw = ImageDraw.Draw(image)
+    from common.board import install_focus, restore_focus
 
-    if is_scheduled(game):
-        _draw_scheduled(image, draw, game, settings)
+    install_focus(globals(), left=118, right=266, settings=settings)
+    try:
+        image = Image.new("RGB", (FOCUS_WIDTH, FOCUS_HEIGHT), BLACK)
+        draw = ImageDraw.Draw(image)
+
+        if is_scheduled(game):
+            _draw_scheduled(image, draw, game, settings)
+            return image
+
+        if is_final(game):
+            _draw_final(image, draw, game, settings)
+            return image
+
+        _draw_live(image, draw, game, settings)
         return image
-
-    if is_final(game):
-        _draw_final(image, draw, game, settings)
-        return image
-
-    _draw_live(image, draw, game, settings)
-    return image
+    finally:
+        restore_focus(globals(), left=118, right=266)
