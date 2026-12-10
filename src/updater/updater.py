@@ -49,6 +49,18 @@ VERSION_PATTERN = re.compile(
 
 FETCH_TIMEOUT_SECONDS = 120
 GIT_COMMAND_TIMEOUT_SECONDS = 60
+BLUETOOTH_PACKAGES = (
+    "bluez",
+    "python3-dbus",
+    "python3-gi",
+)
+BLUETOOTH_CONF = Path("/etc/bluetooth/main.conf")
+BLUETOOTH_SETTINGS = {
+    "ControllerMode": "dual",
+    "FastConnectable": "true",
+    "JustWorksRepairing": "always",
+    "Privacy": "off",
+}
 
 
 class UpdateError(RuntimeError):
@@ -617,6 +629,114 @@ def rgbmatrix_binding_is_healthy(python_path: Path) -> bool:
     return core_so.is_file() and core_so.stat().st_size > 10_000
 
 
+def bluetooth_config_text(current: str) -> str:
+    """Apply the same BlueZ settings as a fresh install."""
+    lines = []
+    seen = set()
+    for line in current.splitlines():
+        stripped = line.strip()
+        key = stripped[1:].strip() if stripped.startswith("#") else stripped
+        replaced = False
+        for name, value in BLUETOOTH_SETTINGS.items():
+            if key.startswith(name + " ") or key.startswith(name + "="):
+                lines.append(f"{name} = {value}")
+                seen.add(name)
+                replaced = True
+                break
+        if not replaced:
+            lines.append(line)
+    if seen != set(BLUETOOTH_SETTINGS):
+        if lines and lines[-1] != "":
+            lines.append("")
+        for name, value in BLUETOOTH_SETTINGS.items():
+            if name not in seen:
+                lines.append(f"{name} = {value}")
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def _run_optional(command: list[str]) -> None:
+    if shutil.which(command[0]) is None:
+        return
+    try:
+        run_command(command)
+    except ValidationError as error:
+        log(f"{command[0]} did not complete: {error}")
+
+
+def configure_bluetooth(conf_path: Path = BLUETOOTH_CONF) -> None:
+    if conf_path.is_file():
+        current = conf_path.read_text(encoding="utf-8")
+        updated = bluetooth_config_text(current)
+        if updated != current:
+            conf_path.write_text(updated, encoding="utf-8")
+    _run_optional(["rfkill", "unblock", "bluetooth"])
+    if shutil.which("systemctl") is None:
+        return
+    _run_optional(["systemctl", "enable", "bluetooth.service"])
+    _run_optional(["systemctl", "restart", "bluetooth.service"])
+
+
+def install_bluetooth_dependencies(
+    version: str = "",
+    release_path: Path | None = None,
+) -> None:
+    """Install BlueZ packages an older board does not have yet.
+
+    python3-dbus and python3-gi come from apt, not pip. A release venv
+    only sees them because it is created with system site packages.
+    The release script is preferred so the update uses that version's
+    package list. Boards updating from an older updater install the
+    same packages the first time the new app starts.
+    """
+    write_status(
+        "installing",
+        "Installing Bluetooth support for iPhone features.",
+        version,
+        progress=36,
+        step="Installing dependencies",
+    )
+    log("Installing Bluetooth packages for iPhone features.")
+    environment = os.environ.copy()
+    environment["DEBIAN_FRONTEND"] = "noninteractive"
+    script = None
+    if release_path is not None:
+        candidate = (
+            Path(release_path)
+            / "scripts"
+            / "install-iphone-notifications.sh"
+        )
+        if candidate.is_file():
+            script = candidate
+    try:
+        if script is not None:
+            run_command(["bash", str(script)], environment=environment)
+            return
+        run_command(["apt-get", "update"], environment=environment)
+        run_command(
+            ["apt-get", "install", "-y", *BLUETOOTH_PACKAGES],
+            environment=environment,
+        )
+    except ValidationError as error:
+        raise UpdateError(
+            "Bluetooth packages could not be installed. "
+            "GameLine Pro needs bluez, python3-dbus, and python3-gi. "
+            f"{error}"
+        ) from error
+    configure_bluetooth()
+
+
+def bluetooth_imports_ready(python_path: Path) -> bool:
+    if not python_path.is_file():
+        return False
+    check = subprocess.run(
+        [str(python_path), "-c", "import dbus, gi"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return check.returncode == 0
+
+
 def venv_runtime_is_healthy(python_path: Path) -> bool:
     """True if LED, Pillow, and requests can all load from this interpreter."""
     if not python_path.is_file():
@@ -734,13 +854,18 @@ def create_release_venv(
     release_path: Path,
     version: str,
 ) -> Path:
+    install_bluetooth_dependencies(version, release_path)
+
     venv_path = VENVS_DIR / version
     python_path = (
         venv_path / "bin" / "python"
     )
 
     if python_path.is_file():
-        if venv_runtime_is_healthy(python_path):
+        if (
+            venv_runtime_is_healthy(python_path)
+            and bluetooth_imports_ready(python_path)
+        ):
             log(
                 f"Virtual environment for "
                 f"{version} already exists."
@@ -856,6 +981,13 @@ def create_release_venv(
         raise UpdateError(
             f"Python environment for {version} "
             "did not install completely."
+        )
+
+    if not bluetooth_imports_ready(python_path):
+        shutil.rmtree(venv_path, ignore_errors=True)
+        raise UpdateError(
+            "Bluetooth libraries did not install. "
+            "GameLine Pro needs bluez, python3-dbus, and python3-gi."
         )
 
     write_status(

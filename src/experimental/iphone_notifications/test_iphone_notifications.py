@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from io import StringIO
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from PIL import Image
 
@@ -627,6 +627,56 @@ class IPhoneNotificationTests(unittest.TestCase):
         )
         self.assertEqual(simulated.status_code, 409)
         self.assertNotIn("Hey", json.dumps(simulated.get_json()))
+
+
+class BluetoothPackageTests(unittest.TestCase):
+    def test_a_missing_import_installs_packages_and_retries(self):
+        from experimental.iphone_notifications import bluetooth
+
+        serve = Mock()
+        calls = {"count": 0}
+
+        def load():
+            calls["count"] += 1
+            if calls["count"] == 1:
+                raise ModuleNotFoundError("gi")
+            return serve
+
+        stop = Mock()
+        controller = Mock()
+        with patch.object(bluetooth, "_load_serve", side_effect=load), \
+             patch.object(
+                 bluetooth,
+                 "ensure_bluetooth_packages",
+                 return_value=True,
+             ) as install:
+            bluetooth.run_bluez(stop, controller)
+
+        install.assert_called_once()
+        serve.assert_called_once_with(stop, controller)
+        controller.note_dependencies.assert_not_called()
+        stop.wait.assert_not_called()
+
+    def test_a_failed_install_keeps_the_board_running(self):
+        from experimental.iphone_notifications import bluetooth
+
+        stop = Mock()
+        controller = Mock()
+        with patch.object(
+            bluetooth,
+            "_load_serve",
+            side_effect=ModuleNotFoundError("gi"),
+        ), patch.object(
+            bluetooth,
+            "ensure_bluetooth_packages",
+            return_value=False,
+        ):
+            bluetooth.run_bluez(stop, controller)
+
+        controller.note_dependencies.assert_called_once()
+        self.assertFalse(controller.note_dependencies.call_args.args[0])
+        self.assertIn("python3-gi", controller.note_dependencies.call_args.args[1])
+        stop.wait.assert_called_once()
 
 
 if __name__ == "__main__":

@@ -20,8 +20,11 @@ from updater.status import (
 )
 from updater.updater import (
     UpdateError,
+    bluetooth_config_text,
+    create_release_venv,
     fetch_repository,
     find_latest_tag,
+    install_bluetooth_dependencies,
     install_update,
     main,
     record_updater_failure,
@@ -334,6 +337,95 @@ class GitFetchTests(StatusFixture):
                 )
 
         self.assertIn("timed out", str(caught.exception))
+
+
+class BluetoothDependencyTests(StatusFixture):
+    def test_update_installs_the_bluetooth_packages(self):
+        with mock.patch("updater.updater.run_command") as run, \
+             mock.patch("updater.updater.configure_bluetooth") as configure:
+            install_bluetooth_dependencies("1.9.0")
+
+        update = run.call_args_list[0]
+        install = run.call_args_list[1]
+        self.assertEqual(update.args[0][:2], ["apt-get", "update"])
+        self.assertEqual(
+            install.args[0],
+            [
+                "apt-get",
+                "install",
+                "-y",
+                "bluez",
+                "python3-dbus",
+                "python3-gi",
+            ],
+        )
+        self.assertEqual(
+            install.kwargs["environment"]["DEBIAN_FRONTEND"],
+            "noninteractive",
+        )
+        configure.assert_called_once()
+        self.assertEqual(read_status()["step"], "Installing dependencies")
+
+    def test_update_runs_the_release_bluetooth_script(self):
+        root = Path(self.temp.name) / "release"
+        script = root / "scripts" / "install-iphone-notifications.sh"
+        script.parent.mkdir(parents=True)
+        script.write_text("#!/bin/bash\n", encoding="utf-8")
+        with mock.patch("updater.updater.run_command") as run, \
+             mock.patch("updater.updater.configure_bluetooth") as configure:
+            install_bluetooth_dependencies("1.9.0", root)
+
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0], ["bash", str(script)])
+        configure.assert_not_called()
+
+    def test_a_package_failure_explains_what_to_install(self):
+        with mock.patch(
+            "updater.updater.run_command",
+            side_effect=ValidationError("apt-get update failed: network"),
+        ):
+            with self.assertRaises(UpdateError) as caught:
+                install_bluetooth_dependencies("1.9.0")
+
+        self.assertIn("python3-dbus", str(caught.exception))
+        self.assertIn("python3-gi", str(caught.exception))
+
+    def test_bluetooth_config_enables_discovery_and_repair(self):
+        updated = bluetooth_config_text(
+            "[General]\n"
+            "#ControllerMode = bredr\n"
+            "DiscoverableTimeout = 0\n"
+        )
+        self.assertIn("ControllerMode = dual", updated)
+        self.assertNotIn("#ControllerMode", updated)
+        self.assertIn("FastConnectable = true", updated)
+        self.assertIn("JustWorksRepairing = always", updated)
+        self.assertIn("Privacy = off", updated)
+        self.assertIn("DiscoverableTimeout = 0", updated)
+
+    def test_release_environment_installs_bluetooth_before_reuse(self):
+        root = Path(self.temp.name) / "venvs"
+        python = root / "1.9.0" / "bin" / "python"
+        python.parent.mkdir(parents=True)
+        python.write_text("", encoding="utf-8")
+        with (
+            mock.patch("updater.updater.VENVS_DIR", root),
+            mock.patch(
+                "updater.updater.install_bluetooth_dependencies",
+            ) as install,
+            mock.patch(
+                "updater.updater.venv_runtime_is_healthy",
+                return_value=True,
+            ),
+            mock.patch(
+                "updater.updater.bluetooth_imports_ready",
+                return_value=True,
+            ),
+        ):
+            result = create_release_venv(Path("/tmp/release"), "1.9.0")
+
+        install.assert_called_once_with("1.9.0", Path("/tmp/release"))
+        self.assertEqual(result, root / "1.9.0")
 
 
 class InstallFlowTests(StatusFixture):
