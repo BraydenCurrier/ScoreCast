@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import json
 
@@ -9,7 +9,7 @@ from common.broadcast import (
     broadcast_logo_url as _broadcast_logo,
     format_broadcast as _get_broadcast,
 )
-from common.football_week import MONDAY, date_span, week_date_range
+from common.football_week import MONDAY, TUESDAY, date_span, week_date_range
 from common.football_play import (
     box_totals_for,
     parse_last_play,
@@ -471,6 +471,43 @@ def _get_possession_abbr(
     return ""
 
 
+def cfb_slate_range(now=None):
+    """Tuesday through Monday, so every college football day is covered."""
+    return week_date_range(
+        hold_until_weekday=MONDAY,
+        start_weekday=TUESDAY,
+        now=now,
+    )
+
+
+def _event_local_date(event):
+    raw = str((event or {}).get("date") or "").strip()
+    if not raw:
+        return None
+    try:
+        moment = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        return None
+    return moment.astimezone(get_local_timezone()).date()
+
+
+def _event_is_live(event):
+    status = ((event or {}).get("status") or {}).get("type") or {}
+    return str(status.get("state") or "").strip().lower() == "in"
+
+
+def cfb_event_on_slate(event, week_start, week_end):
+    """Keep a game on its local date, and keep it while it is still live."""
+    local_date = _event_local_date(event)
+    if local_date is None:
+        return True
+    if week_start <= local_date <= week_end:
+        return True
+    return _event_is_live(event)
+
+
 def get_today_games(conference_groups=None):
     if conference_groups is None:
         selected_groups = (
@@ -495,12 +532,13 @@ def get_today_games(conference_groups=None):
 
     events_by_id = {}
     week_number = 0
-    week_start, week_end = week_date_range(
-        hold_until_weekday=MONDAY,
-    )
+    week_start, week_end = cfb_slate_range()
+    # ESPN can file a late kickoff on the neighboring calendar date.
+    fetch_start = week_start - timedelta(days=1)
+    fetch_end = week_end + timedelta(days=1)
 
     for group_id in selected_groups:
-        for day in date_span(week_start, week_end):
+        for day in date_span(fetch_start, fetch_end):
             try:
                 data = fetch_scoreboard_group(
                     group_id,
@@ -536,6 +574,9 @@ def get_today_games(conference_groups=None):
     games = []
 
     for event in events_by_id.values():
+        if not cfb_event_on_slate(event, week_start, week_end):
+            continue
+
         competitions = event.get("competitions") or []
 
         if not competitions:

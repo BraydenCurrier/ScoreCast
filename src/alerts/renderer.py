@@ -319,6 +319,19 @@ def render_possession_alert(alert, now):
         now = time.monotonic()
 
     elapsed = max(0.0, now - alert.created_at)
+    intro = float(getattr(alert, "intro_seconds", 0.0) or 0.0)
+
+    if intro > 0.0 and elapsed < intro:
+        from alerts.touchdown_intro import render_touchdown_intro
+
+        return render_touchdown_intro(
+            elapsed,
+            primary=alert.primary,
+            accent=alert.accent,
+            alert=alert,
+        )
+
+    elapsed = max(0.0, elapsed - intro)
     words = alert.chant_words()
 
     if words:

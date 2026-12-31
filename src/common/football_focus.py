@@ -1098,6 +1098,11 @@ def _draw_mini_situation(draw, cx, down_text, yard_text, color):
         print_4x5_centered(draw, text, cx, y, color)
 
 
+def _is_touchdown_label(label):
+    text = str(label or "").strip().upper()
+    return text == "TD" or text.endswith(" TD")
+
+
 def _draw_live_center(draw, game, style):
     cx = FOCUS_WIDTH // 2
     is_halftime = _is_halftime(game)
@@ -1128,12 +1133,14 @@ def _draw_live_center(draw, game, style):
 
     scoring = bool(getattr(game, "scoring_play", False))
     play_label = _last_play_label(game)
+    # Touchdowns play the team animation instead of the blinking label.
+    scoring_banner = scoring and not _is_touchdown_label(play_label)
     down_text = _down_label(game)
     yard_text = _format_yardline(game)
     detail = ""
     if challenge:
         detail = _fit_center(challenge[1], _center_text_limit(118), get_4x5_width)
-    elif not scoring and FOCUS_WIDTH >= 384:
+    elif not scoring_banner and FOCUS_WIDTH >= 384:
         detail = _last_play_detail(game)
         if detail == down_text:
             detail = ""
@@ -1147,14 +1154,14 @@ def _draw_live_center(draw, game, style):
         top_text = _fit_center(top_text, _center_text_limit(200), gfx_5x7_width)
         print_gfx_5x7_centered(draw, top_text, cx, CLOCK_Y, CLOCK_AMBER)
 
-    color = YELLOW if scoring or _in_red_zone(game) else WHITE
+    color = YELLOW if scoring_banner or _in_red_zone(game) else WHITE
     flash_on = True
-    if scoring:
+    if scoring_banner:
         flash_on = (time.monotonic() % 1.0) < 0.65
 
-    down_y = SCORING_Y if scoring else DOWN_Y
+    down_y = SCORING_Y if scoring_banner else DOWN_Y
 
-    if scoring and play_label and not challenge:
+    if scoring_banner and play_label and not challenge:
         if flash_on:
             print_gfx_5x7_centered(draw, play_label, cx, SCORING_Y, YELLOW)
     elif FOCUS_WIDTH < 384 and (down_text or yard_text):

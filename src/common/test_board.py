@@ -152,6 +152,26 @@ class BoardLengthTests(unittest.TestCase):
         full_text = [call.args[1] for call in small.call_args_list]
         self.assertIn("RUSH 4 YDS MAHOMES", full_text)
 
+    def test_focus_touchdown_does_not_blink_the_td_label(self):
+        game = _nfl()
+        game.scoring_play = True
+        game.last_play_text = "Mahomes pass to Kelce for 12 yards, touchdown"
+        game.last_play_type = "Pass"
+        with patch("common.football_focus.time.monotonic", return_value=0.1), \
+             patch("common.football_focus.print_gfx_5x7_centered") as large:
+            render_nfl_focus(game, {})
+        shown = [call.args[1] for call in large.call_args_list]
+        self.assertNotIn("PASS TD", shown)
+
+        field_goal = _nfl()
+        field_goal.scoring_play = True
+        field_goal.last_play_text = "Butker 42 yard field goal is good"
+        field_goal.last_play_type = "Field Goal"
+        with patch("common.football_focus.time.monotonic", return_value=0.1), \
+             patch("common.football_focus.print_gfx_5x7_centered") as large:
+            render_nfl_focus(field_goal, {})
+        self.assertIn("FG GOOD", [call.args[1] for call in large.call_args_list])
+
     def test_mini_nfl_situation_uses_the_small_font(self):
         game = _nfl()
         with patch("common.board.board_width", return_value=192), \

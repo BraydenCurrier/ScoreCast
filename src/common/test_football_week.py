@@ -8,15 +8,35 @@ from common.timezone import get_local_timezone
 class FootballWeekTests(unittest.TestCase):
     def test_cfb_keeps_saturday_late_through_monday(self):
         now = datetime(2026, 10, 17, 23, 0, tzinfo=get_local_timezone())
-        start, end = week_date_range(hold_until_weekday=MONDAY, now=now)
-        self.assertEqual(str(start), "2026-10-15")
+        start, end = week_date_range(
+            hold_until_weekday=MONDAY,
+            start_weekday=TUESDAY,
+            now=now,
+        )
+        self.assertEqual(str(start), "2026-10-13")
         self.assertEqual(str(end), "2026-10-19")
 
     def test_cfb_rolls_on_tuesday(self):
         now = datetime(2026, 10, 20, 0, 1, tzinfo=get_local_timezone())
-        start, end = week_date_range(hold_until_weekday=MONDAY, now=now)
-        self.assertEqual(str(start), "2026-10-22")
+        start, end = week_date_range(
+            hold_until_weekday=MONDAY,
+            start_weekday=TUESDAY,
+            now=now,
+        )
+        self.assertEqual(str(start), "2026-10-20")
         self.assertEqual(str(end), "2026-10-26")
+
+    def test_cfb_wednesday_bowl_stays_inside_the_week(self):
+        now = datetime(2026, 12, 30, 21, 44, tzinfo=get_local_timezone())
+        start, end = week_date_range(
+            hold_until_weekday=MONDAY,
+            start_weekday=TUESDAY,
+            now=now,
+        )
+        self.assertEqual(str(start), "2026-12-29")
+        self.assertEqual(str(end), "2027-01-04")
+        self.assertLessEqual(start, datetime(2026, 12, 30).date())
+        self.assertGreaterEqual(end, datetime(2026, 12, 30).date())
 
     def test_nfl_keeps_finished_games_through_tuesday_night(self):
         now = datetime(2026, 10, 20, 22, 0, tzinfo=get_local_timezone())

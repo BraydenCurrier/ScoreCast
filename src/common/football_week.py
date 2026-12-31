@@ -20,7 +20,8 @@ def week_date_range(
     """
     Local football week, held through the given weekday night.
 
-    CFB starts Thursday and holds through Monday night.
+    CFB starts Tuesday and holds through Monday night, so midweek
+    and bowl games stay on the slate with the rest of that week.
     NFL starts Wednesday so a Wednesday kickoff stays on the slate,
     and holds finished games through Tuesday night.
     """

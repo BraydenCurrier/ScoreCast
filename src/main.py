@@ -63,6 +63,7 @@ from fantasy.renderer import (
     render_game_strip_onto as draw_fantasy_strip,
 )
 
+from alerts.focus_touchdown import focus_touchdowns
 from alerts.manager import possession_alert_manager
 from alerts.renderer import render_possession_alert
 from alerts.watcher import possession_watch_loop
@@ -1831,6 +1832,7 @@ if __name__ == "__main__":
         )
 
         if active_alert is not None:
+            focus_touchdowns.dismiss()
             note_external_frame()
 
             alert_frame = render_possession_alert(
@@ -1916,6 +1918,21 @@ if __name__ == "__main__":
             )
 
         if focus_games:
+            intro = focus_touchdowns.frame(focus_games, settings, now)
+            if intro is not None:
+                note_external_frame()
+                show_frame(
+                    intro.image,
+                    intro.identity,
+                    accent=intro.accent,
+                    animate=resolve_animation_settings(settings).alert_motion,
+                )
+                frame_elapsed = time.monotonic() - frame_started_at
+                sleep_time = frame_delay - frame_elapsed
+                if sleep_time > 0:
+                    time.sleep(sleep_time)
+                continue
+
             note_external_frame()
 
             focus_settings = get_focus_settings(

@@ -36,6 +36,7 @@ class DeveloperAccessTests(unittest.TestCase):
         self.assertIn('id="version_unlock"', html)
         self.assertIn('id="update_button"', html)
         self.assertNotIn("Sample games", html)
+        self.assertNotIn("Touchdown animation", html)
 
     def test_root_sees_developer_card_after_unlock(self):
         html = self._page({"developer_unlocked": True}, "root")
@@ -43,7 +44,97 @@ class DeveloperAccessTests(unittest.TestCase):
         self.assertIn("Hide developer options", html)
         self.assertIn("Board length", html)
         self.assertIn('name="developer_panels"', html)
+        self.assertIn("Touchdown animation", html)
+        self.assertIn('id="touchdown_preview_button"', html)
+        self.assertIn('id="touchdown_preview_team"', html)
+        self.assertIn('value="GB"', html)
+        self.assertIn("Green Bay Packers", html)
+        self.assertIn('value="KC" selected', html)
+        self.assertIn("previewTouchdownAnimation()", html)
         self.assertNotIn('id="version_unlock"', html)
+
+    def test_touchdown_preview_requires_unlocked_developer(self):
+        user = {"id": "1", "role": "root", "username": "owner"}
+        with appmod.app.test_request_context(
+            "/settings/developer/touchdown-preview",
+            method="POST",
+        ):
+            with patch.object(appmod, "current_user", return_value=user), \
+                 patch.object(appmod, "get_settings", return_value={}):
+                response, status = (
+                    appmod.preview_touchdown_animation.__wrapped__()
+                )
+        self.assertEqual(status, 403)
+        self.assertFalse(response.get_json()["ok"])
+
+    def test_touchdown_preview_starts_for_unlocked_root(self):
+        user = {"id": "1", "role": "root", "username": "owner"}
+        with appmod.app.test_request_context(
+            "/settings/developer/touchdown-preview",
+            method="POST",
+        ):
+            with patch.object(appmod, "current_user", return_value=user), \
+                 patch.object(
+                     appmod,
+                     "get_settings",
+                     return_value={"developer_unlocked": True},
+                 ), \
+                 patch.object(
+                     appmod.possession_alert_manager,
+                     "show_touchdown_preview",
+                     return_value=True,
+                 ) as preview:
+                response = appmod.preview_touchdown_animation.__wrapped__()
+                preview.assert_called_once_with(team="KC")
+        self.assertTrue(response.get_json()["ok"])
+
+    def test_touchdown_preview_uses_the_selected_team(self):
+        user = {"id": "1", "role": "root", "username": "owner"}
+        with appmod.app.test_request_context(
+            "/settings/developer/touchdown-preview",
+            method="POST",
+            json={"team": "GB"},
+        ):
+            with patch.object(appmod, "current_user", return_value=user), \
+                 patch.object(
+                     appmod,
+                     "get_settings",
+                     return_value={"developer_unlocked": True},
+                 ), \
+                 patch.object(
+                     appmod.possession_alert_manager,
+                     "show_touchdown_preview",
+                     return_value=True,
+                 ) as preview:
+                response = appmod.preview_touchdown_animation.__wrapped__()
+        preview.assert_called_once_with(team="GB")
+        body = response.get_json()
+        self.assertTrue(body["ok"])
+        self.assertEqual(body["team"], "GB")
+
+    def test_touchdown_preview_rejects_an_unknown_team(self):
+        user = {"id": "1", "role": "root", "username": "owner"}
+        with appmod.app.test_request_context(
+            "/settings/developer/touchdown-preview",
+            method="POST",
+            json={"team": "ZZZ"},
+        ):
+            with patch.object(appmod, "current_user", return_value=user), \
+                 patch.object(
+                     appmod,
+                     "get_settings",
+                     return_value={"developer_unlocked": True},
+                 ), \
+                 patch.object(
+                     appmod.possession_alert_manager,
+                     "show_touchdown_preview",
+                 ) as preview:
+                response, status = (
+                    appmod.preview_touchdown_animation.__wrapped__()
+                )
+        preview.assert_not_called()
+        self.assertEqual(status, 400)
+        self.assertFalse(response.get_json()["ok"])
 
     def test_other_profiles_cannot_unlock(self):
         html = self._page({}, "user")

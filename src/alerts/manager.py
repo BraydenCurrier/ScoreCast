@@ -1864,6 +1864,70 @@ class PossessionAlertManager:
 
         return True
 
+    def show_touchdown_preview(self, team="KC", now=None):
+        """Play the touchdown intro, then the normal touchdown alert."""
+        if now is None:
+            now = time.monotonic()
+
+        from common.settings import get_settings
+
+        alerts_settings = get_settings().get("alerts", {})
+
+        if not isinstance(alerts_settings, dict):
+            alerts_settings = {}
+
+        self._chant_enabled = bool(
+            alerts_settings.get("chant_enabled", False)
+        )
+
+        details_frame_seconds = self._safe_float(
+            alerts_settings.get("details_frame_seconds", 5.0),
+            default=5.0,
+            minimum=1.0,
+            maximum=15.0,
+        )
+
+        team = str(team or "KC").strip().upper()
+        definition = get_team_alert(team, league="nfl")
+
+        if definition is None:
+            return False
+
+        opponent = "BUF" if team != "BUF" else "KC"
+
+        alert = PossessionAlert(
+            game_id="preview:touchdown",
+            league="nfl",
+            alert_type="TOUCHDOWN",
+            team=team,
+            opponent=opponent,
+            headline="TOUCHDOWN",
+            detail="12 YD TD",
+            possession_label=definition.possession_label,
+            chant=tuple(definition.chant),
+            primary=definition.primary,
+            accent=definition.accent,
+            down=1,
+            distance=10,
+            yardline_side=opponent,
+            yardline_number=12,
+            quarter=2,
+            clock="8:12",
+            created_at=now,
+            chant_frame_seconds=0.5,
+            details_frame_seconds=details_frame_seconds,
+            away=opponent,
+            home=team,
+            away_score=17,
+            home_score=24,
+            chant_enabled=self._chant_enabled,
+        )
+
+        with self._lock:
+            self._active_alert = alert
+
+        return True
+
 
 possession_alert_manager = (
     PossessionAlertManager()

@@ -1666,6 +1666,17 @@ body.logo-sheet-open {
     min-width: 132px;
 }
 
+.dev-touchdown-preview {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.dev-touchdown-team {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
 @media (prefers-reduced-motion: reduce) {
     .update-progress-fill {
         transition: none;

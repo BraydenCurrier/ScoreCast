@@ -7652,6 +7652,17 @@ def settings_page():
         music_card = music_card_html(settings)
     except Exception:
         music_card = ""
+    touchdown_team_options = "".join(
+        (
+            f'<option value="{escape(abbreviation, quote=True)}"'
+            f'{" selected" if abbreviation == "KC" else ""}>'
+            f"{escape(definition.name)}</option>"
+        )
+        for abbreviation, definition in sorted(
+            NFL_TEAM_ALERTS.items(),
+            key=lambda item: item[1].name,
+        )
+    )
     developer_html = ""
     if developer_unlocked:
         developer_html = f"""
@@ -7740,6 +7751,37 @@ def settings_page():
                         <option value="6" {full_board_selected}>6 panels</option>
                         <option value="3" {short_board_selected}>3 panels</option>
                     </select>
+                </div>
+
+                <div class="settings-row settings-row-stack">
+                    <div class="settings-row-copy">
+                        <div class="settings-row-title">Touchdown animation</div>
+                        <div class="hint">
+                            Play the touchdown intro, then the normal
+                            touchdown alert, on the live board.
+                        </div>
+                        <div
+                            id="touchdown_preview_status"
+                            class="hint"
+                        ></div>
+                    </div>
+                    <div class="dev-touchdown-preview">
+                        <select
+                            class="select-input dev-touchdown-team"
+                            id="touchdown_preview_team"
+                            aria-label="Touchdown preview team"
+                        >
+                            {touchdown_team_options}
+                        </select>
+                        <button
+                            type="button"
+                            id="touchdown_preview_button"
+                            class="quiet-button"
+                            onclick="previewTouchdownAnimation()"
+                        >
+                            Test
+                        </button>
+                    </div>
                 </div>
 
                 <div class="settings-row">
@@ -8710,6 +8752,58 @@ def settings_page():
             }}
         }}
 
+
+        async function previewTouchdownAnimation() {{
+            const button = document.getElementById(
+                "touchdown_preview_button"
+            );
+            const status = document.getElementById(
+                "touchdown_preview_status"
+            );
+            const teamSelect = document.getElementById(
+                "touchdown_preview_team"
+            );
+            const team = teamSelect ? teamSelect.value : "KC";
+
+            if (button) {{
+                button.disabled = true;
+                button.textContent = "Playing…";
+            }}
+            if (status) {{
+                status.textContent = "Playing on the board.";
+            }}
+
+            try {{
+                const response = await fetch(
+                    "/settings/developer/touchdown-preview",
+                    {{
+                        method: "POST",
+                        credentials: "same-origin",
+                        headers: {{
+                            "Content-Type": "application/json"
+                        }},
+                        body: JSON.stringify({{ team: team }})
+                    }}
+                );
+                const body = await response.json();
+                if (status) {{
+                    status.textContent = body.message || (
+                        response.ok
+                            ? "Playing on the board."
+                            : "The preview could not start."
+                    );
+                }}
+            }} catch (error) {{
+                if (status) {{
+                    status.textContent = "The preview could not start.";
+                }}
+            }}
+
+            if (button) {{
+                button.disabled = false;
+                button.textContent = "Test";
+            }}
+        }}
 
         async function restartGameLine() {{
             const confirmed = window.confirm(
@@ -9753,6 +9847,46 @@ def use_clock_theme():
     if league not in {key for key, _label in LEAGUES}:
         league = "featured"
     return redirect(url_for("clock_themes_page", league=league))
+
+
+@app.route("/settings/developer/touchdown-preview", methods=["POST"])
+@login_required
+def preview_touchdown_animation():
+    user = current_user()
+    settings = get_settings()
+    if (
+        not user
+        or user.get("role") != "root"
+        or not settings.get("developer_unlocked")
+    ):
+        return jsonify({
+            "ok": False,
+            "message": "Open developer options to preview the touchdown animation.",
+        }), 403
+
+    payload = request.get_json(silent=True) or {}
+    team = str(
+        payload.get("team")
+        or request.form.get("team")
+        or "KC"
+    ).strip().upper()
+    if team not in NFL_TEAM_ALERTS:
+        return jsonify({
+            "ok": False,
+            "message": "Pick an NFL team for the touchdown preview.",
+        }), 400
+
+    if not possession_alert_manager.show_touchdown_preview(team=team):
+        return jsonify({
+            "ok": False,
+            "message": "The touchdown preview could not start.",
+        }), 500
+
+    return jsonify({
+        "ok": True,
+        "message": "Playing on the board.",
+        "team": team,
+    })
 
 
 @app.route("/settings/developer", methods=["POST"])
